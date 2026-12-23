@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import io.github.fenixuzb.kinowatch.tv.data.episodeToContinue
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import io.github.fenixuzb.kinowatch.tv.data.*
@@ -146,11 +147,7 @@ fun DetailScreen(
         } else if (d != null) {
             // Pick smart resume episode for serials
             val allEps = remember(d) { d.seasons.flatMap { it.episodes } }
-            val nextEp = remember(allEps) {
-                allEps.firstOrNull { !it.watched && it.watchedTime > 10 }
-                    ?: allEps.firstOrNull { !it.watched }
-                    ?: allEps.firstOrNull()
-            }
+            val nextEp = remember(allEps) { episodeToContinue(allEps) }
             val watchLabel = when {
                 nextEp != null && nextEp.watchedTime > 10 ->
                     "Продолжить S${nextEp.season}E${nextEp.episode}"

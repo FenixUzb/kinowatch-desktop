@@ -7,6 +7,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.withFrameNanos
 import io.github.fenixuzb.kinowatch.tv.ui.components.FocusMemory
@@ -326,8 +328,19 @@ private fun TvTopHeader(
             }
         }
 
-        // Scrollable tabs, moved through with the D-pad.
+        // Scrollable tabs, moved through with the D-pad. The open one takes the
+        // focus at launch and when Back returns to another tab.
+        val tabs = rememberLazyListState()
+        val openTab = remember { FocusRequester() }
+        LaunchedEffect(activeTab) {
+            if (tabs.layoutInfo.visibleItemsInfo.none { it.index == activeTab.ordinal }) {
+                tabs.scrollToItem(activeTab.ordinal)
+            }
+            withFrameNanos { }
+            runCatching { openTab.requestFocus() }
+        }
         LazyRow(
+            state = tabs,
             modifier = Modifier.weight(1f),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -338,6 +351,7 @@ private fun TvTopHeader(
                     icon = tab.icon,
                     selected = activeTab == tab,
                     onClick = { onSelectTab(tab) },
+                    modifier = if (activeTab == tab) Modifier.focusRequester(openTab) else Modifier,
                 )
             }
         }
