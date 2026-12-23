@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
 )
 
 func TestParseAudioPreference(t *testing.T) {

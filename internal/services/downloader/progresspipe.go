@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
 )
 
 // progressParser implements io.Writer and parses ffmpeg -progress output.

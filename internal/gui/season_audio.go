@@ -3,8 +3,8 @@ package gui
 import (
 	"fmt"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
-	"github.com/ZioSHik/kinopub-gui/internal/services/kinopubapi"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/services/kinopubapi"
 )
 
 // Keep the availability of each exact rendition inside its own season. A

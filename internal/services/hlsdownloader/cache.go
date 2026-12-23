@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/ZioSHik/kinopub-gui/internal/lib/fsutil"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/fsutil"
 )
 
 // Cache segments only while their complete playlist identity is unchanged.

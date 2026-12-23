@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -239,6 +238,57 @@ func (c *Client) MarkTime(ctx context.Context, id string, video, season, seconds
 	return c.get(ctx, "watching/marktime", q, &out)
 }
 
+// ToggleWatched flips the watched status of an item, a whole season (season>0,
+// video==0), or a single episode (season>0, video>0), returning the resulting
+// watched state reported by kino.watch.
+func (c *Client) ToggleWatched(ctx context.Context, id string, season, video int) (bool, error) {
+	q := url.Values{}
+	q.Set("id", id)
+	if season > 0 {
+		q.Set("season", strconv.Itoa(season))
+	}
+	if video > 0 {
+		q.Set("video", strconv.Itoa(video))
+	}
+	var out struct {
+		Status  int `json:"status"`
+		Watched int `json:"watched"`
+	}
+	if err := c.getOnce(ctx, "watching/toggle", q, &out); err != nil {
+		return false, err
+	}
+	return out.Watched == 1, nil
+}
+
+// ItemBookmarkFolders lists the bookmark folders that currently contain itemID.
+func (c *Client) ItemBookmarkFolders(ctx context.Context, itemID string) ([]BookmarkFolder, error) {
+	q := url.Values{}
+	q.Set("item", itemID)
+	var out struct {
+		Folders []BookmarkFolder `json:"folders"`
+	}
+	if err := c.get(ctx, "bookmarks/get-item-folders", q, &out); err != nil {
+		return nil, err
+	}
+	return out.Folders, nil
+}
+
+// ToggleBookmarkItem adds itemID to folderID if absent or removes it if present,
+// returning whether the item now exists in that folder.
+func (c *Client) ToggleBookmarkItem(ctx context.Context, itemID, folderID string) (bool, error) {
+	form := url.Values{}
+	form.Set("item", itemID)
+	form.Set("folder", folderID)
+	var out struct {
+		Status int  `json:"status"`
+		Exists bool `json:"exists"`
+	}
+	if err := c.RawPost(ctx, "bookmarks/toggle-item", form, &out); err != nil {
+		return false, err
+	}
+	return out.Exists, nil
+}
+
 // Countries lists countries for the filter (mirrors Genres).
 func (c *Client) Countries(ctx context.Context) ([]NamedID, error) {
 	var out struct {
@@ -359,9 +409,9 @@ func (c *Client) Genres(ctx context.Context, typ string) ([]NamedID, error) {
 
 // DeviceInfo identifies this client in the account's device list on kino.watch.
 type DeviceInfo struct {
-	Title    string // friendly device name (e.g. "kinopub-gui (hostname)")
+	Title    string // friendly device name (e.g. "kinowatch-desktop (hostname)")
 	Hardware string // e.g. the OS / machine
-	Software string // e.g. "kinopub-gui 0.1.5"
+	Software string // e.g. "kinowatch-desktop 0.1.5"
 }
 
 // Notify registers/updates this device's identity (recommended right after
@@ -487,31 +537,39 @@ func (c *Client) Raw(ctx context.Context, path string, q url.Values, out any) er
 }
 
 // RawPost performs an authenticated POST with a form-encoded body (kino.watch's
-// settings endpoints expect form fields) and decodes the JSON response.
+// settings and bookmark endpoints expect form fields) and decodes the JSON response.
 func (c *Client) RawPost(ctx context.Context, path string, form url.Values, out any) error {
+	return c.doPost(ctx, path, form, out, false)
+}
+
+func (c *Client) doPost(ctx context.Context, path string, form url.Values, out any, retried bool) error {
 	token, err := c.ensureToken(ctx)
 	if err != nil {
 		return err
 	}
-	reqURL := c.host + "/v1/" + strings.TrimPrefix(path, "/") + "?access_token=" + url.QueryEscape(token)
-	var bodyStr string
-	if form != nil {
-		bodyStr = form.Encode()
+	// Some callers put parameters into path itself.
+	query := "/v1/" + strings.TrimPrefix(path, "/")
+	if strings.Contains(query, "?") {
+		query += "&"
+	} else {
+		query += "?"
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, strings.NewReader(bodyStr))
-	if err != nil {
-		return err
+	query += "access_token=" + url.QueryEscape(token)
+	r := c.failover(ctx, len(apiMirrors), true, func(ctx context.Context, host string) reply {
+		return c.fetch(ctx, http.MethodPost, host+query, form)
+	})
+	if r.err != nil {
+		return fmt.Errorf("kino.watch API %s: %w", path, r.err)
 	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return fmt.Errorf("kino.watch API %s: %w", path, err)
+	status, body := r.status, r.body
+	if status == http.StatusUnauthorized && !retried {
+		if rerr := c.refreshIfCurrent(ctx, token); rerr != nil {
+			return fmt.Errorf("kino.watch API %s: unauthorized: %w", path, rerr)
+		}
+		return c.doPost(ctx, path, form, out, true)
 	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if resp.StatusCode >= 400 {
-		return fmt.Errorf("kino.watch API %s: HTTP %d: %s", path, resp.StatusCode, snippet(body))
+	if status >= 400 {
+		return fmt.Errorf("kino.watch API %s: HTTP %d: %s", path, status, snippet(body))
 	}
 	if out != nil {
 		if err := json.Unmarshal(body, out); err != nil {

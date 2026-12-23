@@ -48,12 +48,12 @@ export function SeriesBrowser({
         <PosterImage
           url={preview.posterUrl}
           alt={preview.title}
-          className="aspect-[2/3] w-24 shrink-0 rounded-xl border border-white/[0.08]"
+          className="aspect-2/3 w-24 shrink-0 rounded-xl border border-white/8"
         />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-lg font-semibold text-slate-100">{preview.title}</h3>
-            <span className="chip border-white/10 bg-white/[0.04] text-slate-400 uppercase">
+            <span className="chip border-white/10 bg-white/4 text-slate-400 uppercase">
               {preview.source}
             </span>
           </div>
@@ -61,7 +61,7 @@ export function SeriesBrowser({
             <p className="text-sm text-slate-500">{preview.originalTitle}</p>
           )}
           <div className="mt-2 flex flex-wrap gap-2 text-xs">
-            <span className="chip border-white/10 bg-white/[0.04] text-slate-300">
+            <span className="chip border-white/10 bg-white/4 text-slate-300">
               {t("{n} episodes", { n: preview.total })}
             </span>
             <span className="chip border-gold-500/25 bg-gold-500/10 text-gold-300">
@@ -86,7 +86,7 @@ export function SeriesBrowser({
         <div className="flex items-center gap-1">
           <button
             type="button"
-            className="rounded-md px-2 py-1 text-slate-400 hover:bg-white/[0.06] hover:text-slate-200 disabled:opacity-40"
+            className="rounded-md px-2 py-1 text-slate-400 hover:bg-white/6 hover:text-slate-200 disabled:opacity-40"
             onClick={onSelectAll}
             disabled={selectedKeys.size === selectableTotal || selectableTotal === 0}
           >
@@ -94,7 +94,7 @@ export function SeriesBrowser({
           </button>
           <button
             type="button"
-            className="rounded-md px-2 py-1 text-slate-400 hover:bg-white/[0.06] hover:text-slate-200 disabled:opacity-40"
+            className="rounded-md px-2 py-1 text-slate-400 hover:bg-white/6 hover:text-slate-200 disabled:opacity-40"
             onClick={onDeselectAll}
             disabled={selectedKeys.size === 0}
           >
@@ -110,7 +110,7 @@ export function SeriesBrowser({
           const state = seasonState(s.number);
           const allDone = s.episodes.length > 0 && done === s.episodes.length;
           return (
-            <div key={s.number} className="overflow-hidden rounded-xl border border-white/[0.06] bg-ink-900/40">
+            <div key={s.number} className="overflow-hidden rounded-xl border border-white/6 bg-ink-900/40">
               <div className="flex items-center gap-3 px-3 py-2.5">
                 <button
                   type="button"
@@ -144,7 +144,7 @@ export function SeriesBrowser({
                 </button>
               </div>
               {open && (
-                <div className="border-t border-white/[0.05] px-2 py-1.5">
+                <div className="border-t border-white/5 px-2 py-1.5">
                   {s.episodes.map((e) => {
                     const on = selectedKeys.has(e.key);
                     return (
@@ -154,7 +154,7 @@ export function SeriesBrowser({
                         onClick={() => !e.completed && onToggleEpisode(e.key)}
                         disabled={e.completed}
                         className={`flex w-full items-center gap-3 rounded-lg px-2 py-1.5 text-left text-sm transition ${
-                          e.completed ? "cursor-default opacity-70" : "hover:bg-white/[0.03]"
+                          e.completed ? "cursor-default opacity-70" : "hover:bg-white/3"
                         }`}
                       >
                         {e.completed ? (

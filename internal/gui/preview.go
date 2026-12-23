@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
-	"github.com/ZioSHik/kinopub-gui/internal/lib/fsutil"
-	"github.com/ZioSHik/kinopub-gui/internal/services/kinopubapi"
-	"github.com/ZioSHik/kinopub-gui/internal/services/statestore"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/fsutil"
+	"github.com/FenixUzb/kinowatch-desktop/internal/services/kinopubapi"
+	"github.com/FenixUzb/kinowatch-desktop/internal/services/statestore"
 )
 
 // PreviewEpisode is a single row in the series browser.

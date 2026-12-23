@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/ZioSHik/kinopub-gui/internal/services/kinopubapi"
+	"github.com/FenixUzb/kinowatch-desktop/internal/services/kinopubapi"
 )
 
 func TestSeasonKeepsDistinctChannelCounts(t *testing.T) {

@@ -81,7 +81,7 @@ export function DirPicker({
           </button>
         </form>
 
-        <div className="h-64 overflow-y-auto rounded-xl border border-white/[0.06] bg-ink-900/40 p-1.5">
+        <div className="h-64 overflow-y-auto rounded-xl border border-white/6 bg-ink-900/40 p-1.5">
           {loading ? (
             <div className="flex h-full items-center justify-center text-slate-500">
               <Spinner className="h-5 w-5" />
@@ -94,7 +94,7 @@ export function DirPicker({
                 type="button"
                 key={d.path}
                 onClick={() => load(d.path)}
-                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm text-slate-300 hover:bg-white/[0.05]"
+                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm text-slate-300 hover:bg-white/5"
               >
                 <Folder className="h-4 w-4 shrink-0 text-gold-400/80" />
                 <span className="truncate">{d.name}</span>

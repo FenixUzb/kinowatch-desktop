@@ -3,7 +3,7 @@ package gui
 import (
 	"testing"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
 )
 
 // Resuming a paused job must immediately reset its stale paused/failed rows to

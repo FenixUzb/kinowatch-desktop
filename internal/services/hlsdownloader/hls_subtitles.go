@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
 )
 
 // downloadSubtitleRenditions fetches the selected variant's WebVTT renditions.

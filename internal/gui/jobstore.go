@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
-	"github.com/ZioSHik/kinopub-gui/internal/lib/fsutil"
-	"github.com/ZioSHik/kinopub-gui/internal/lib/httpx"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/fsutil"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/httpx"
 )
 
 // persistedJob is the on-disk form of a Job: everything needed to restore its

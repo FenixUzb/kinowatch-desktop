@@ -6,10 +6,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
-	"github.com/ZioSHik/kinopub-gui/internal/services/kinopubapi"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/fsutil"
+	"github.com/FenixUzb/kinowatch-desktop/internal/services/kinopubapi"
 )
 
 // LeftoverView reports the partial download data a job is still holding on
@@ -29,46 +31,100 @@ func episodeStem(season, episode int) string {
 	return fmt.Sprintf("S%02dE%02d", season, episode)
 }
 
-// jobTempPaths lists the partial-download files a job left on disk: the
-// "<episode>.ts.hls-tmp" segment directories (HLS) and "<episode>.tmp" part
-// files (progressive) that the engine deliberately keeps so a paused or
-// canceled episode can resume later.
-//
-// The search is scoped twice over — to the job's own series folder, and to the
-// stems of its own episodes — so a job that shares the downloads root (all of
-// them do) or even the same series folder never has another job's resume data
-// swept up with its own.
+var (
+	// tempNameRe splits a partial file's name into the final file's name, the
+	// path hash the work folder adds, and the kind of partial data it holds.
+	tempNameRe = regexp.MustCompile(`(?i)^(.+\.(?:mkv|mp4))(-[0-9a-f]{8})?((?:\.ts)?\.hls-tmp|\.tmp|\.raw)$`)
+	episodeRe  = regexp.MustCompile(`^S\d{2,}E\d{2,}`)
+)
+
+// stemOwned reports whether the final file called name is one of the wanted
+// episodes. A movie file carries its title instead of an episode number, so it
+// counts as the title's first (only) episode.
+func stemOwned(name string, stems map[string]bool) bool {
+	if stem := episodeRe.FindString(name); stem != "" {
+		return stems[stem]
+	}
+	return stems[episodeStem(1, 1)] || stems[episodeStem(0, 1)] || stems[episodeStem(0, 0)] || stems[episodeStem(1, 0)]
+}
+
+// jobTempPaths lists the partial-download files a job left inside seriesDir.
 func jobTempPaths(seriesDir string, stems map[string]bool) []string {
-	if seriesDir == "" || len(stems) == 0 {
+	return jobTempPathsIn(seriesDir, "", stems)
+}
+
+// jobTempPathsIn lists partial-download files under seriesDir and (when set)
+// the global workDir matching this job's episode stems.
+func jobTempPathsIn(seriesDir, workDir string, stems map[string]bool) []string {
+	if len(stems) == 0 {
 		return nil
 	}
 	var paths []string
-	_ = filepath.WalkDir(seriesDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil // unreadable or missing: nothing to report
-		}
-		name := d.Name()
-		if !strings.HasSuffix(name, ".hls-tmp") && !strings.HasSuffix(name, ".tmp") {
-			return nil
-		}
-		// "S01E02.mkv.ts.hls-tmp" → "S01E02". A temp name always carries the
-		// episode stem ahead of the first dot, so this identifies the owner
-		// without depending on the configured container extension.
-		stem, _, _ := strings.Cut(name, ".")
-		stem, _, _ = strings.Cut(stem, "-")
-		if !stems[stem] {
+	if seriesDir != "" {
+		_ = filepath.WalkDir(seriesDir, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return nil // unreadable or missing: nothing to report
+			}
+			m := tempNameRe.FindStringSubmatch(d.Name())
+			if m == nil {
+				return nil
+			}
+			if stemOwned(m[1], stems) {
+				paths = append(paths, path)
+			}
 			if d.IsDir() {
-				return fs.SkipDir
+				return fs.SkipDir // counted whole; no need to walk the segments
 			}
 			return nil
+		})
+	}
+	if workDir == "" {
+		return paths
+	}
+	entries, err := os.ReadDir(workDir)
+	if err != nil {
+		return paths
+	}
+	for _, d := range entries {
+		m := tempNameRe.FindStringSubmatch(d.Name())
+		if m == nil || !stemOwned(m[1], stems) {
+			continue
 		}
-		paths = append(paths, path)
-		if d.IsDir() {
-			return fs.SkipDir // counted whole; no need to walk the segments
+		if seriesDir != "" {
+			// Every title shares this folder, and "S01E02.mkv" is a name all
+			// series have. The hash of the final path tells them apart.
+			if !workFileOf(workDir, seriesDir, m[1], m[3], d.Name()) {
+				continue
+			}
+		} else if !episodeRe.MatchString(m[1]) {
+			continue // a movie named after another title: no way to tell whose it is
 		}
-		return nil
-	})
+		paths = append(paths, filepath.Join(workDir, d.Name()))
+	}
 	return paths
+}
+
+// workFileOf reports whether the work-folder entry is what the engine names the
+// partial data of seriesDir's file base, directly inside it or in a season folder.
+func workFileOf(workDir, seriesDir, base, suffix, entry string) bool {
+	parents := []string{seriesDir}
+	if subs, err := os.ReadDir(seriesDir); err == nil {
+		for _, sub := range subs {
+			if sub.IsDir() {
+				parents = append(parents, filepath.Join(seriesDir, sub.Name()))
+			}
+		}
+	}
+	var season int
+	if n, _ := fmt.Sscanf(base, "S%dE", &season); n == 1 {
+		parents = append(parents, filepath.Join(seriesDir, fmt.Sprintf("Season %02d", season)))
+	}
+	for _, parent := range parents {
+		if filepath.Base(fsutil.WorkPath(workDir, filepath.Join(parent, base), suffix)) == entry {
+			return true
+		}
+	}
+	return false
 }
 
 // pathSize sums the bytes at path, walking it when it is a directory (an
@@ -90,15 +146,16 @@ func pathSize(path string) int64 {
 // jobScope is everything needed to locate a job's partial files: where they
 // live and which episodes they may belong to.
 type jobScope struct {
-	dir   string
-	stems map[string]bool
+	dir     string
+	workDir string
+	stems   map[string]bool
 }
 
 // scopeOf resolves where a job's partial files live and which episodes they may
 // belong to. Caller must not hold j.mu.
 func scopeOf(j *Job) jobScope {
 	j.mu.Lock()
-	dir, outputPath, url := j.seriesDir, j.outputPath, j.url
+	dir, outputPath, workDir, url := j.seriesDir, j.outputPath, j.cfg.WorkDir, j.url
 	stems := make(map[string]bool, len(j.episodes))
 	for _, ev := range j.episodes {
 		// A completed episode has no partial data left, and its finished file
@@ -125,7 +182,7 @@ func scopeOf(j *Job) jobScope {
 			j.mu.Unlock()
 		}
 	}
-	return jobScope{dir: dir, stems: stems}
+	return jobScope{dir: dir, workDir: workDir, stems: stems}
 }
 
 // seriesDirByItem finds the folder a job downloaded into by matching the
@@ -189,23 +246,19 @@ func (m *JobManager) leftovers(id string) (LeftoverView, bool) {
 		return LeftoverView{}, false
 	}
 	sc := scopeOf(j)
-	paths := jobTempPaths(sc.dir, sc.stems)
+	paths := jobTempPathsIn(sc.dir, sc.workDir, sc.stems)
 	if len(paths) == 0 {
 		return LeftoverView{}, true
 	}
-	view := LeftoverView{Items: len(paths), Conflict: m.purgeConflict(id, sc.dir, sc.stems)}
+	view := LeftoverView{Items: len(paths), Conflict: m.purgeConflict(id, sc.dir, sc.workDir, sc.stems)}
 	for _, p := range paths {
 		view.Bytes += pathSize(p)
 	}
 	return view, true
 }
 
-// purgeConflict reports whether another job that can still resume owns any of
-// the same partial files. Every job shares one downloads root, so the check is
-// on what would actually be deleted — the series folder and the episode
-// numbers — rather than on the root path.
-func (m *JobManager) purgeConflict(exceptID, dir string, stems map[string]bool) bool {
-	if dir == "" {
+func (m *JobManager) purgeConflict(exceptID, dir, workDir string, stems map[string]bool) bool {
+	if dir == "" && workDir == "" {
 		return false
 	}
 	m.mu.RLock()
@@ -227,7 +280,9 @@ func (m *JobManager) purgeConflict(exceptID, dir string, stems map[string]bool) 
 			continue
 		}
 		sc := scopeOf(j)
-		if sc.dir != dir {
+		sameDir := dir != "" && sc.dir == dir
+		sameWork := workDir != "" && sc.workDir == workDir
+		if !sameDir && !sameWork {
 			continue
 		}
 		for stem := range sc.stems {
@@ -239,28 +294,30 @@ func (m *JobManager) purgeConflict(exceptID, dir string, stems map[string]bool) 
 	return false
 }
 
-// purgeTemp deletes the job's partial download data. It returns the bytes it
-// freed and how many items could NOT be deleted (a file held open by an
-// antivirus/indexer, a permissions change) so the caller can surface the
-// failure instead of reporting a clean purge over data still on disk. It is a
-// no-op when another job can still resume the same files.
-//
-// It takes the job itself rather than an id because remove() calls it after
-// dropping the card from the queue: by then nothing can resume the job (the
-// removed flag refuses stale resumes, and a lookup by id no longer finds it),
-// so no engine can be writing the files underneath.
 func (m *JobManager) purgeTemp(j *Job) (freed int64, failed int) {
 	sc := scopeOf(j)
-	if m.purgeConflict(j.id, sc.dir, sc.stems) {
+	if m.purgeConflict(j.id, sc.dir, sc.workDir, sc.stems) {
 		return 0, 0
 	}
-	for _, p := range jobTempPaths(sc.dir, sc.stems) {
+	for _, p := range jobTempPathsIn(sc.dir, sc.workDir, sc.stems) {
 		size := pathSize(p)
 		if err := os.RemoveAll(p); err != nil {
 			failed++
 			continue
 		}
 		freed += size
+	}
+	// A title that never finished anything leaves only empty folders now.
+	// os.Remove refuses a folder that still has something in it.
+	if sc.dir != "" {
+		if subs, err := os.ReadDir(sc.dir); err == nil {
+			for _, sub := range subs {
+				if sub.IsDir() {
+					_ = os.Remove(filepath.Join(sc.dir, sub.Name()))
+				}
+			}
+		}
+		_ = os.Remove(sc.dir)
 	}
 	return freed, failed
 }

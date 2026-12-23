@@ -1,20 +1,22 @@
-module github.com/ZioSHik/kinopub-gui
+module github.com/FenixUzb/kinowatch-desktop
 
 go 1.26.10
 
 require (
 	fyne.io/systray v1.12.2
+	github.com/jchv/go-webview2 v0.0.0-20260205173254-56598839c808
 	github.com/refraction-networking/utls v1.8.2
-	golang.org/x/crypto v0.58.0
-	golang.org/x/net v0.62.0
-	golang.org/x/sys v0.49.0
-	golang.org/x/term v0.47.0
+	golang.org/x/crypto v0.62.0
+	golang.org/x/net v0.65.0
+	golang.org/x/sys v0.51.0
+	golang.org/x/term v0.49.0
 	pgregory.net/rapid v1.3.0
 )
 
 require (
-	github.com/andybalholm/brotli v1.2.7 // indirect
-	github.com/godbus/dbus/v5 v5.2.2 // indirect
-	github.com/klauspost/compress v1.20.2 // indirect
-	golang.org/x/text v0.43.0 // indirect
+	github.com/andybalholm/brotli v1.3.0 // indirect
+	github.com/godbus/dbus/v5 v5.2.4 // indirect
+	github.com/jchv/go-winloader v0.0.0-20250406163304-c1995be93bd1 // indirect
+	github.com/klauspost/compress v1.21.0 // indirect
+	golang.org/x/text v0.45.0 // indirect
 )

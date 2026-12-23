@@ -13,9 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
-	"github.com/ZioSHik/kinopub-gui/internal/lib/fsutil"
-	"github.com/ZioSHik/kinopub-gui/internal/lib/mediainfo"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/fsutil"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/mediainfo"
 )
 
 const stateFileName = ".kinopub-state.json"
@@ -386,6 +386,29 @@ func LockedUpdate(path string, mutate func(state *domain.DownloadState) (write b
 		return fmt.Errorf("statestore: marshal state: %w", err)
 	}
 	return fsutil.AtomicWrite(path, out, 0644)
+}
+
+// LockedDelete hands the current state to remove and then deletes the state file,
+// all under the shared path lock, so a completion recorded at the same moment is
+// either seen by remove or written to a fresh file afterwards. When remove fails
+// the state file stays, so the entry can be deleted again.
+func LockedDelete(path string, remove func(state domain.DownloadState) error) error {
+	path = filepath.Clean(path)
+	unlock := lockPath(path)
+	defer unlock()
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var state domain.DownloadState
+	if err := json.Unmarshal(data, &state); err != nil {
+		return err
+	}
+	if err := remove(state); err != nil {
+		return err
+	}
+	return os.Remove(path)
 }
 
 // IsCompleted checks the record and its file. A stale record must not prevent

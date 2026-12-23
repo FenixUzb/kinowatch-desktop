@@ -84,14 +84,14 @@ export function AudioMenuModal({ job }: { job: JobView }) {
           </span>
           <div className="flex items-center gap-1">
             <button
-              className="rounded-md px-2 py-1 text-slate-400 hover:bg-white/[0.06] hover:text-slate-200 disabled:opacity-40"
+              className="rounded-md px-2 py-1 text-slate-400 hover:bg-white/6 hover:text-slate-200 disabled:opacity-40"
               onClick={selectAll}
               disabled={allSelected}
             >
               {t("Select all")}
             </button>
             <button
-              className="rounded-md px-2 py-1 text-slate-400 hover:bg-white/[0.06] hover:text-slate-200 disabled:opacity-40"
+              className="rounded-md px-2 py-1 text-slate-400 hover:bg-white/6 hover:text-slate-200 disabled:opacity-40"
               onClick={deselectAll}
               disabled={selected.size === 0}
             >
@@ -108,8 +108,8 @@ export function AudioMenuModal({ job }: { job: JobView }) {
                 key={tr.Index}
                 className={`group flex w-full items-center gap-3 rounded-xl border px-3.5 py-3 transition ${
                   on
-                    ? "border-gold-500/40 bg-gold-500/[0.08]"
-                    : "border-white/[0.06] bg-ink-900/40 hover:border-white/[0.12]"
+                    ? "border-gold-500/40 bg-gold-500/8"
+                    : "border-white/6 bg-ink-900/40 hover:border-white/12"
                 }`}
               >
                 <button
@@ -134,7 +134,7 @@ export function AudioMenuModal({ job }: { job: JobView }) {
                 <button
                   type="button"
                   onClick={() => only(tr.Index)}
-                  className="shrink-0 rounded-md border border-white/[0.06] px-2 py-1 text-xs text-slate-500 transition hover:border-gold-500/30 hover:bg-white/[0.06] hover:text-gold-300"
+                  className="shrink-0 rounded-md border border-white/6 px-2 py-1 text-xs text-slate-500 transition hover:border-gold-500/30 hover:bg-white/6 hover:text-gold-300"
                   title={t("Only this")}
                 >
                   {t("Only this")}

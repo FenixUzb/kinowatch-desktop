@@ -4,7 +4,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
 )
 
 // newTestManager builds a JobManager whose startFn records dispatch order and

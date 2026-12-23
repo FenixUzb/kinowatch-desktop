@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ZioSHik/kinopub-gui/internal/lib/logx"
-	"github.com/ZioSHik/kinopub-gui/internal/services/hlsdownloader"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/logx"
+	"github.com/FenixUzb/kinowatch-desktop/internal/services/hlsdownloader"
 )
 
 func playerCDNServer(rt auditRoundTripper) *Server {

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Build KinoPub.app and wrap it in a drag-to-install .dmg.
+# Build KinoWatch Desktop.app and wrap it in a drag-to-install .dmg.
 #
 # Produces, for the host architecture (or $ARCH if set):
-#   dist-app/KinoPub.app                      — the app bundle (ad-hoc signed)
-#   dist-app/KinoPub-<version>-<arch>.dmg     — the disk image
+#   dist-app/KinoWatch Desktop.app                      — the app bundle (ad-hoc signed)
+#   dist-app/KinoWatch-Desktop-<version>-<arch>.dmg     — the disk image
 #
 # Requirements (all preinstalled on macOS, plus librsvg for the icon):
 #   go, rsvg-convert (brew install librsvg), sips, iconutil, hdiutil, codesign
@@ -15,9 +15,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
 
-APP_NAME="KinoPub"
-BUNDLE_ID="com.zioshik.kinopub-gui"
-EXE="kinopub-gui"
+APP_NAME="KinoWatch Desktop"
+BUNDLE_ID="com.fenixuzb.kinowatch-desktop"
+EXE="kinowatch-desktop"
 ARCH="${ARCH:-$(uname -m)}"          # arm64 | x86_64
 case "$ARCH" in
   arm64)  GOARCH=arm64 ;;
@@ -31,7 +31,7 @@ SHORT_VERSION="${VERSION#v}"; SHORT_VERSION="${SHORT_VERSION%%-*}"   # 0.1.5
 
 OUT="$ROOT/dist-app"
 APP="$OUT/$APP_NAME.app"
-DMG="$OUT/$APP_NAME-$VERSION-$ARCH.dmg"
+DMG="$OUT/KinoWatch-Desktop-$VERSION-$ARCH.dmg"
 
 echo "==> building $APP_NAME.app ($ARCH, $VERSION)"
 # Only clear this arch's bundle, so building both arches in sequence (CI) keeps
@@ -73,7 +73,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
   <key>CFBundleName</key>            <string>$APP_NAME</string>
-  <key>CFBundleDisplayName</key>     <string>KinoPub Downloader</string>
+  <key>CFBundleDisplayName</key>     <string>KinoWatch Desktop</string>
   <key>CFBundleExecutable</key>      <string>$EXE</string>
   <key>CFBundleIdentifier</key>      <string>$BUNDLE_ID</string>
   <key>CFBundleIconFile</key>        <string>AppIcon</string>

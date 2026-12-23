@@ -1,6 +1,10 @@
+import { useRef } from "react";
+import clsx from "clsx";
 import { KeyRound, Loader2, RefreshCw, WifiOff } from "lucide-react";
 import { imgURL, type DiscoverItem } from "../api";
 import { useI18n } from "../i18n";
+import { prefetchItem } from "../lib/ramCache";
+import { usePrefs } from "../lib/prefs";
 import { EmptyState } from "./ui";
 import { Ratings } from "./Ratings";
 
@@ -19,22 +23,52 @@ export function badgeOf(
 
 export function ItemsGrid({ items, onOpen }: { items: DiscoverItem[]; onOpen: (it: DiscoverItem) => void }) {
   const { t } = useI18n();
+  const [prefs] = usePrefs();
+  const hoverTimer = useRef<number | undefined>(undefined);
+  const schedulePrefetch = (id: string) => {
+    window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = window.setTimeout(() => prefetchItem(id), 140);
+  };
+  const cancelPrefetch = () => {
+    window.clearTimeout(hoverTimer.current);
+  };
   return (
-    <div className="grid grid-cols-3 gap-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6">
+    <div
+      className={clsx(
+        "grid grid-cols-3 gap-3.5 sm:grid-cols-4 md:grid-cols-5",
+        prefs.posterColumns === 6
+          ? "lg:grid-cols-6 xl:grid-cols-7 min-[1850px]:grid-cols-8"
+          : "lg:grid-cols-5 xl:grid-cols-6 min-[1850px]:grid-cols-7",
+      )}
+    >
       {items.map((it) => {
         const badge = badgeOf(it, t);
         return (
-          <button key={it.id} onClick={() => onOpen(it)} className="group text-left" title={it.originalTitle || it.title}>
-            <div className="relative overflow-hidden rounded-xl bg-gradient-to-br from-ink-700 to-ink-850">
+          <button
+            key={it.id}
+            onClick={() => onOpen(it)}
+            onMouseEnter={() => schedulePrefetch(it.id)}
+            onMouseLeave={cancelPrefetch}
+            onFocus={() => prefetchItem(it.id)}
+            className="catalog-card group text-left"
+            title={it.originalTitle || it.title}
+          >
+            <div className="relative overflow-hidden rounded-[14px] border border-white/9 bg-linear-to-br from-ink-700 to-ink-850 shadow-card transition group-hover:border-gold-400/50 group-hover:shadow-glow">
               <img
                 src={imgURL(it.poster)}
                 alt={it.title}
                 loading="lazy"
-                className="aspect-[2/3] w-full object-cover transition duration-200 group-hover:scale-[1.03]"
+                decoding="async"
+                className="aspect-2/3 w-full object-cover transition duration-200 group-hover:scale-[1.03]"
                 onError={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = "hidden")}
               />
+              {it.quality != null && it.quality >= 2160 && (
+                <span className="kw-num absolute left-1.5 top-1.5 rounded-md border border-sky-400/40 bg-sky-500/25 px-1.5 py-0.5 text-[10px] font-bold text-sky-100 backdrop-blur-md">
+                  4K
+                </span>
+              )}
               {badge && (
-                <span className="absolute bottom-1.5 left-1.5 right-1.5 truncate rounded-md bg-black/75 px-1.5 py-0.5 text-center text-[10px] font-semibold text-emerald-300">
+                <span className="absolute bottom-1.5 left-1.5 right-1.5 truncate rounded-md border border-white/10 bg-black/75 px-1.5 py-0.5 text-center text-[10px] font-semibold text-slate-100 backdrop-blur-md">
                   {badge}
                 </span>
               )}
@@ -59,18 +93,24 @@ export function ItemsGrid({ items, onOpen }: { items: DiscoverItem[]; onOpen: (i
 // its first batch loads. `wide` matches the 16:9 folder/collection tiles.
 export function SkeletonGrid({ wide }: { wide?: boolean }) {
   return (
-    <div className={wide ? "grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4" : "grid grid-cols-3 gap-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6"}>
+    <div
+      className={
+        wide
+          ? "grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 min-[1850px]:grid-cols-6"
+          : "grid grid-cols-3 gap-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 xl:grid-cols-7 min-[1850px]:grid-cols-8"
+      }
+    >
       {Array.from({ length: wide ? 8 : 18 }).map((_, i) => (
         <div key={i} className="animate-pulse">
-          <div className={`${wide ? "aspect-video" : "aspect-[2/3]"} w-full rounded-xl bg-white/[0.05]`} />
-          <div className="mt-1.5 h-3.5 w-3/4 rounded bg-white/[0.05]" />
+          <div className={`${wide ? "aspect-video" : "aspect-2/3"} w-full rounded-xl bg-white/5`} />
+          <div className="mt-1.5 h-3.5 w-3/4 rounded-sm bg-white/5" />
           {!wide && (
             <>
               {/* Mirror the real card's meta lines (original title, year, ratings)
                   so the grid height doesn't jump when posters finish loading. */}
-              <div className="mt-1.5 h-2.5 w-1/2 rounded bg-white/[0.04]" />
-              <div className="mt-1.5 h-2.5 w-1/4 rounded bg-white/[0.04]" />
-              <div className="mt-1.5 h-4 w-2/3 rounded bg-white/[0.04]" />
+              <div className="mt-1.5 h-2.5 w-1/2 rounded-sm bg-white/4" />
+              <div className="mt-1.5 h-2.5 w-1/4 rounded-sm bg-white/4" />
+              <div className="mt-1.5 h-4 w-2/3 rounded-sm bg-white/4" />
             </>
           )}
         </div>

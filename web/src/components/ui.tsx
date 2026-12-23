@@ -22,13 +22,13 @@ export function ProgressBar({
     blue: "from-sky-400 to-sky-600",
   }[variant];
   return (
-    <div className={clsx("relative h-2 overflow-hidden rounded-full bg-white/[0.06]", className)}>
+    <div className={clsx("relative h-2 overflow-hidden rounded-full bg-white/6", className)}>
       <div
-        className={clsx("h-full rounded-full bg-gradient-to-r transition-[width] duration-300", fill)}
+        className={clsx("h-full rounded-full bg-linear-to-r transition-[width] duration-300", fill)}
         style={{ width: `${Math.max(0, Math.min(100, value))}%` }}
       >
         {active && (
-          <div className="absolute inset-0 -translate-x-full animate-shimmer bg-gradient-to-r from-transparent via-white/25 to-transparent" />
+          <div className="absolute inset-0 -translate-x-full animate-shimmer bg-linear-to-r from-transparent via-white/25 to-transparent" />
         )}
       </div>
     </div>
@@ -54,7 +54,7 @@ export const PosterImage = memo(function PosterImage({
   return (
     <div
       className={clsx(
-        "relative overflow-hidden bg-gradient-to-br from-ink-700 to-ink-850",
+        "relative overflow-hidden bg-linear-to-br from-ink-700 to-ink-850",
         className,
       )}
     >
@@ -143,18 +143,21 @@ export function Modal({
 
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto overscroll-contain bg-black/70 p-4 sm:p-8">
+    <div
+      className="m-0! fixed inset-0 z-50 flex items-start justify-center overflow-y-auto overscroll-contain bg-black/70 p-4 sm:p-8"
+      style={{ margin: 0 }}
+    >
       {/* Backdrop. The blur lives here (a fixed, non-scrolling layer) rather
           than on the scrolling container above, so scrolling the modal doesn't
           repaint the blur every frame — that caused visible flicker in
           Chromium/Yandex. Dismiss on a backdrop press, not a click: a native
           <select> option click in some browsers (e.g. Yandex) lands on the
           backdrop and would otherwise close the modal mid-interaction. */}
-      <div className="fixed inset-0 backdrop-blur-sm" onMouseDown={onClose} />
+      <div className="fixed inset-0 backdrop-blur-xs" onMouseDown={onClose} />
       <div
         className={clsx(
           "card relative my-auto w-full animate-fade-in",
-          wide ? "max-w-3xl" : "max-w-lg",
+          wide ? "max-w-3xl xl:max-w-4xl 2xl:max-w-5xl" : "max-w-lg",
           bare ? "overflow-hidden" : "p-6",
           scrollable && "flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden sm:max-h-[calc(100dvh-4rem)]",
         )}
@@ -162,7 +165,7 @@ export function Modal({
         {!bare && (
           <div className="mb-5 flex shrink-0 items-center justify-between gap-4">
             <h2 className="min-w-0 flex-1 text-lg font-semibold text-slate-100">{title}</h2>
-            <button onClick={onClose} className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-white/[0.06] hover:text-slate-100">
+            <button onClick={onClose} className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-white/6 hover:text-slate-100">
               <X className="h-5 w-5" />
             </button>
           </div>
@@ -190,8 +193,8 @@ export function Toggle({
   return (
     <label
       className={clsx(
-        "flex items-start justify-between gap-3 rounded-xl border border-white/[0.06] bg-ink-900/40 px-3.5 py-3 transition",
-        disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer hover:border-white/[0.1]",
+        "flex items-start justify-between gap-3 rounded-xl border border-white/6 bg-ink-900/40 px-3.5 py-3 transition",
+        disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer hover:border-white/10",
       )}
     >
       <span>
@@ -204,13 +207,13 @@ export function Toggle({
         onClick={() => onChange(!checked)}
         className={clsx(
           "relative mt-0.5 h-6 w-11 shrink-0 rounded-full transition",
-          checked ? "bg-gold-500" : "bg-white/[0.12]",
+          checked ? "bg-gold-500" : "bg-white/12",
           disabled && "cursor-not-allowed",
         )}
       >
         <span
           className={clsx(
-            "absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition",
+            "absolute top-0.5 h-5 w-5 rounded-full bg-pure shadow-sm transition",
             checked ? "left-[22px]" : "left-0.5",
           )}
         />
@@ -249,8 +252,8 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/[0.08] py-16 text-center">
-      <div className="mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-white/[0.04] text-slate-500">
+    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/8 py-16 text-center">
+      <div className="mb-4 grid h-14 w-14 place-items-center rounded-2xl bg-white/4 text-slate-500">
         {icon}
       </div>
       <p className="text-sm font-medium text-slate-300">{title}</p>

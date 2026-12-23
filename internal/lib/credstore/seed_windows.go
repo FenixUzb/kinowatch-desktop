@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/procutil"
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -38,17 +39,21 @@ func machineSeed() ([]byte, error) {
 	}
 
 	// 2. PowerShell CIM (Win32_ComputerSystemProduct.UUID).
-	if out, err := exec.Command(
-		"powershell", "-NoProfile", "-NonInteractive", "-Command",
+	psCmd := exec.Command(
+		"powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command",
 		"(Get-CimInstance -ClassName Win32_ComputerSystemProduct).UUID",
-	).Output(); err == nil {
+	)
+	procutil.HideWindow(psCmd)
+	if out, err := psCmd.Output(); err == nil {
 		if id := strings.TrimSpace(string(out)); id != "" {
 			return []byte(id), nil
 		}
 	}
 
 	// 3. Legacy wmic (removed on current Windows, but kept for back-compat).
-	if out, err := exec.Command("wmic", "csproduct", "get", "UUID").Output(); err == nil {
+	wmicCmd := exec.Command("wmic", "csproduct", "get", "UUID")
+	procutil.HideWindow(wmicCmd)
+	if out, err := wmicCmd.Output(); err == nil {
 		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 			if line = strings.TrimSpace(line); line != "" && line != "UUID" {
 				return []byte(line), nil

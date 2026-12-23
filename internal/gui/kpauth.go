@@ -9,23 +9,23 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/ZioSHik/kinopub-gui/internal/lib/credstore"
-	"github.com/ZioSHik/kinopub-gui/internal/services/kinopubapi"
-	"github.com/ZioSHik/kinopub-gui/internal/services/proxyprovider"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/credstore"
+	"github.com/FenixUzb/kinowatch-desktop/internal/services/kinopubapi"
+	"github.com/FenixUzb/kinowatch-desktop/internal/services/proxyprovider"
 )
 
 // kpDeviceInfo builds a friendly identity for the account's device list so the
 // device shows up named instead of "unknown".
 func (s *Server) kpDeviceInfo() kinopubapi.DeviceInfo {
 	host, _ := os.Hostname()
-	title := "kinopub-gui"
+	title := "KinoWatch Desktop"
 	if host != "" {
-		title = "kinopub-gui (" + host + ")"
+		title = "KinoWatch Desktop (" + host + ")"
 	}
 	return kinopubapi.DeviceInfo{
 		Title:    title,
 		Hardware: runtime.GOOS,
-		Software: "kinopub-gui " + s.version,
+		Software: "KinoWatch Desktop " + s.version,
 	}
 }
 
@@ -146,6 +146,7 @@ func (s *Server) invalidateKPClient() {
 	s.kpClientMu.Lock()
 	s.kpClientCached = nil
 	s.kpClientMu.Unlock()
+	s.apiCache.clear()
 }
 
 // kpFail writes an error for a discovery handler. If the failure means the

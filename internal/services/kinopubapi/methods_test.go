@@ -521,10 +521,10 @@ func TestNotifyOmitsEmptyFields(t *testing.T) {
 	defer srv.Close()
 	c := newTestClient(srv)
 
-	if err := c.Notify(context.Background(), DeviceInfo{Title: "kinopub-gui", Software: "0.1.5"}); err != nil {
+	if err := c.Notify(context.Background(), DeviceInfo{Title: "kinowatch-desktop", Software: "0.1.5"}); err != nil {
 		t.Fatalf("Notify: %v", err)
 	}
-	if h.lastURL.Get("title") != "kinopub-gui" || h.lastURL.Get("software") != "0.1.5" {
+	if h.lastURL.Get("title") != "kinowatch-desktop" || h.lastURL.Get("software") != "0.1.5" {
 		t.Errorf("query = %v", h.lastURL)
 	}
 	if _, has := h.lastURL["hardware"]; has {

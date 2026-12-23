@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
 )
 
 // buildInputAuthOpts returns ffmpeg input options that inject authentication
@@ -295,11 +295,8 @@ func BuildFFmpegArgs(job domain.Job, proxyEnv []string, auth domain.RequestAuth,
 	args = append(args, "-progress", "pipe:1")
 
 	// Output format must be specified explicitly because the temp file extension
-	// (.mkv.tmp) is not recognized by ffmpeg's format auto-detection.
-	outFormat := "matroska"
-	if strings.HasSuffix(strings.TrimSuffix(tempPath, ".tmp"), ".mp4") {
-		outFormat = "mp4"
-	}
+	// is not recognized by ffmpeg's format auto-detection.
+	outFormat := outputFormat(job, tempPath)
 
 	// Container-level metadata (title, show, season/episode for media players).
 	if job.Episode.Title != "" {
@@ -361,11 +358,7 @@ func BuildRemuxArgs(job domain.Job, localInput, tempPath string) []string {
 	args = append(args, "-c", "copy")
 
 	// Determine output format from the final extension.
-	outFormat := "matroska"
-	finalPath := strings.TrimSuffix(tempPath, ".tmp")
-	if strings.HasSuffix(finalPath, ".mp4") {
-		outFormat = "mp4"
-	}
+	outFormat := outputFormat(job, tempPath)
 
 	// Container-level metadata.
 	if job.Episode.Title != "" {
@@ -469,11 +462,7 @@ func BuildHLSMuxArgs(job domain.Job, hls *domain.HLSDownloadResult, tempPath str
 	}
 
 	// Output format.
-	outFormat := "matroska"
-	finalPath := strings.TrimSuffix(tempPath, ".tmp")
-	if strings.HasSuffix(finalPath, ".mp4") {
-		outFormat = "mp4"
-	}
+	outFormat := outputFormat(job, tempPath)
 	if len(hls.SubtitleTracks) > 0 {
 		if outFormat == "mp4" {
 			args = append(args, "-c:s", "mov_text")
@@ -538,6 +527,19 @@ func BuildHLSMuxArgs(job domain.Job, hls *domain.HLSDownloadResult, tempPath str
 	args = append(args, tempPath)
 
 	return args
+}
+
+// outputFormat picks ffmpeg's muxer from the FINAL file's extension, falling
+// back to tempPath when job.OutPath is empty (e.g. unit tests).
+func outputFormat(job domain.Job, tempPath string) string {
+	target := job.OutPath
+	if target == "" {
+		target = strings.TrimSuffix(tempPath, ".tmp")
+	}
+	if strings.EqualFold(filepath.Ext(target), ".mp4") {
+		return "mp4"
+	}
+	return "matroska"
 }
 
 // subtitleInputOffset puts WebVTT cue time on the same origin ffmpeg uses

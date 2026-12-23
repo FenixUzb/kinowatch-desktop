@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
 )
 
 type cdnFixtureTransport func(*http.Request) (*http.Response, error)

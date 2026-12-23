@@ -1,7 +1,7 @@
 package gui
 
 import (
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
 	"os"
 	"path/filepath"
 	"testing"
@@ -39,7 +39,7 @@ func TestDeleteSeriesRejectsSymlinkOutsideRoot(t *testing.T) {
 	if err := os.Symlink(dir, link); err != nil {
 		t.Skip(err)
 	}
-	if err := deleteLibrarySeries(link, []string{root}); err == nil {
+	if _, err := deleteLibrarySeries(link, []string{root}); err == nil {
 		t.Fatal("outside symlink accepted")
 	}
 	if _, err := os.Stat(dir); err != nil {

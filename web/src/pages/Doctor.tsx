@@ -6,6 +6,7 @@ import { useI18n } from "../i18n";
 import { pushRoute } from "../router";
 import { Field, Spinner, Toggle } from "../components/ui";
 import { DirPicker } from "../components/DirPicker";
+import { bytes } from "../lib/format";
 
 const KIND_LABEL: Record<string, string> = {
   MISSING: "Missing file",
@@ -113,7 +114,7 @@ export function DoctorPage() {
           />
           <Toggle
             label={t("Clean .tmp")}
-            hint={t("Delete orphan temp files")}
+            hint={t("Delete orphan temp files and empty the work folder")}
             checked={cleanTmp && !locked}
             onChange={setCleanTmp}
             disabled={locked}
@@ -155,7 +156,9 @@ export function DoctorPage() {
               {t("Series:")} <span className="text-slate-200">{report.seriesTitle}</span>
             </p>
           )}
-          <p className="truncate font-mono text-xs text-slate-600">{report.stateFile}</p>
+          {report.stateFile && <p className="truncate font-mono text-xs text-slate-600">{report.stateFile}</p>}
+
+          {report.workDir && <WorkDirSummary report={report} />}
 
           {!report.hasIssues ? (
             <div className="flex items-center gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/[0.07] px-4 py-3 text-sm text-emerald-300">
@@ -179,14 +182,14 @@ export function DoctorPage() {
               )}
               <div className="space-y-1.5">
                 {report.issues?.map((iss, i) => (
-                  <div key={i} className="rounded-xl border border-white/[0.06] bg-ink-900/40 px-3.5 py-2.5">
+                  <div key={i} className="rounded-xl border border-white/6 bg-ink-900/40 px-3.5 py-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="chip border-ember-500/25 bg-ember-500/10 text-ember-400">
                         {t(KIND_LABEL[iss.kind] || iss.kind)}
                       </span>
                       {iss.key && <span className="font-mono text-xs text-slate-500">{iss.key}</span>}
                     </div>
-                    <p className="mt-1.5 break-words text-sm text-slate-400">{iss.detail}</p>
+                    <p className="mt-1.5 wrap-break-word text-sm text-slate-400">{iss.detail}</p>
                   </div>
                 ))}
               </div>
@@ -200,6 +203,50 @@ export function DoctorPage() {
   );
 }
 
+function WorkDirSummary({ report }: { report: DoctorReport }) {
+  const { t } = useI18n();
+  if (report.workDirBusy) {
+    return (
+      <div className="rounded-xl border border-white/6 bg-ink-900/40 px-4 py-3 text-sm text-slate-400">
+        <p>{t("Work folder skipped — a download is using it.")}</p>
+        <p className="mt-1 truncate font-mono text-xs text-slate-600">{report.workDir}</p>
+      </div>
+    );
+  }
+  if ((report.workDirRemoved ?? 0) > 0) {
+    return (
+      <div className="rounded-xl border border-gold-500/20 bg-gold-500/[0.07] px-4 py-3 text-sm text-gold-200">
+        <p>
+          <Wrench className="mr-1.5 inline h-4 w-4" />
+          {t("Work folder cleaned: {n} item(s), {size} freed", {
+            n: report.workDirRemoved ?? 0,
+            size: bytes(report.workDirBytes ?? 0),
+          })}
+        </p>
+        <p className="mt-1 truncate font-mono text-xs text-gold-200/60">{report.workDir}</p>
+      </div>
+    );
+  }
+  if ((report.workDirItems ?? 0) > 0) {
+    return (
+      <div className="rounded-xl border border-ember-500/20 bg-ember-500/6 px-4 py-3 text-sm text-ember-200">
+        <p>
+          {t("Work folder holds {n} leftover item(s), {size}. Enable “Clean .tmp” to remove them.", {
+            n: report.workDirItems ?? 0,
+            size: bytes(report.workDirBytes ?? 0),
+          })}
+        </p>
+        <p className="mt-1 truncate font-mono text-xs text-ember-200/60">{report.workDir}</p>
+      </div>
+    );
+  }
+  return (
+    <div className="flex items-center gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/[0.07] px-4 py-3 text-sm text-emerald-300">
+      <CheckCircle2 className="h-4 w-4" /> {t("Work folder is empty.")}
+    </div>
+  );
+}
+
 function Stat({ label, value, tone = "default" }: { label: string; value: number; tone?: "default" | "green" | "rose" | "slate" }) {
   const cls = {
     default: "text-slate-100",
@@ -208,7 +255,7 @@ function Stat({ label, value, tone = "default" }: { label: string; value: number
     slate: "text-slate-400",
   }[tone];
   return (
-    <div className="rounded-xl border border-white/[0.06] bg-ink-900/40 px-4 py-3">
+    <div className="rounded-xl border border-white/6 bg-ink-900/40 px-4 py-3">
       <div className={`text-2xl font-bold tabular-nums ${cls}`}>{value}</div>
       <div className="mt-0.5 text-xs uppercase tracking-wide text-slate-500">{label}</div>
     </div>

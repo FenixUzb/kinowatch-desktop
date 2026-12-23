@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -19,7 +20,10 @@ import (
 )
 
 // updateRepo is the GitHub repository whose releases this binary updates from.
-const updateRepo = "ZioSHik/kinopub-gui"
+const updateRepo = "FenixUzb/kinowatch-desktop"
+
+// errNoReleases is GitHub's answer for a repository without published releases.
+var errNoReleases = errors.New("no releases published")
 
 // UpdateStatus describes the result of an update check.
 type UpdateStatus struct {
@@ -46,9 +50,9 @@ type ghRelease struct {
 }
 
 // assetName returns the release asset name for the running platform, e.g.
-// "kinopub-gui-darwin-arm64" or "kinopub-gui-windows-amd64.exe".
+// "kinowatch-desktop-darwin-arm64" or "kinowatch-desktop-windows-amd64.exe".
 func assetName() string {
-	name := fmt.Sprintf("kinopub-gui-%s-%s", runtime.GOOS, runtime.GOARCH)
+	name := fmt.Sprintf("kinowatch-desktop-%s-%s", runtime.GOOS, runtime.GOARCH)
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
@@ -92,6 +96,12 @@ func (u *updateChecker) httpClient() *http.Client {
 // downloadTo; connect/TLS timeouts come from the default transport.
 func (u *updateChecker) downloadClient() *http.Client {
 	return &http.Client{}
+}
+
+// isCustomBuild reports whether this binary is a local enhanced build (e.g.
+// v1.1.3+enhanced) that must never be overwritten by an upstream binary.
+func (u *updateChecker) isCustomBuild() bool {
+	return strings.Contains(u.current, "+")
 }
 
 // isDevBuild reports whether the current version is not a real release tag, in
@@ -138,6 +148,10 @@ func (u *updateChecker) fetch(ctx context.Context) (UpdateStatus, error) {
 	}
 
 	rel, err := u.latestRelease(ctx)
+	if errors.Is(err, errNoReleases) {
+		st.Note = "No releases have been published yet."
+		return st, nil
+	}
 	if err != nil {
 		st.Note = "could not check for updates: " + err.Error()
 		return st, err
@@ -145,6 +159,15 @@ func (u *updateChecker) fetch(ctx context.Context) (UpdateStatus, error) {
 	st.Latest = rel.TagName
 	st.ReleaseURL = rel.HTMLURL
 	st.Notes = rel.Body
+
+	if u.isCustomBuild() {
+		if isNewer(rel.TagName, u.current) {
+			st.Note = fmt.Sprintf("Upstream %s is out — rebuild from source to keep custom features.", rel.TagName)
+		} else {
+			st.Note = "Custom build based on the latest upstream release."
+		}
+		return st, nil
+	}
 
 	// Find the asset for this platform.
 	want := assetName()
@@ -169,12 +192,15 @@ func (u *updateChecker) latestRelease(ctx context.Context) (*ghRelease, error) {
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "kinopub-gui")
+	req.Header.Set("User-Agent", "kinowatch-desktop")
 	resp, err := u.httpClient().Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, errNoReleases
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("GitHub API HTTP %d", resp.StatusCode)
 	}
@@ -193,7 +219,7 @@ func (u *updateChecker) apply(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("an update is already in progress")
 	}
 	defer u.applyMu.Unlock()
-	if u.isDevBuild() {
+	if u.isDevBuild() || u.isCustomBuild() {
 		return "", fmt.Errorf("updates are only available for released builds")
 	}
 	rel, err := u.latestRelease(ctx)
@@ -232,7 +258,7 @@ func (u *updateChecker) apply(ctx context.Context) (string, error) {
 
 	// Download to a temp file alongside the executable (same filesystem so the
 	// replace is an atomic rename).
-	tmp, err := os.CreateTemp(filepath.Dir(exePath), ".kinopub-gui-update-*")
+	tmp, err := os.CreateTemp(filepath.Dir(exePath), ".kinowatch-desktop-update-*")
 	if err != nil {
 		return "", err
 	}
@@ -316,7 +342,7 @@ func downloadTo(ctx context.Context, client *http.Client, url string, w io.Write
 	if err != nil {
 		return "", err
 	}
-	req.Header.Set("User-Agent", "kinopub-gui")
+	req.Header.Set("User-Agent", "kinowatch-desktop")
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err

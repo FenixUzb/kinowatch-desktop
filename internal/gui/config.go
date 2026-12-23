@@ -9,10 +9,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ZioSHik/kinopub-gui/internal/app/kinopub"
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
-	"github.com/ZioSHik/kinopub-gui/internal/lib/fsutil"
-	"github.com/ZioSHik/kinopub-gui/internal/lib/httpx"
+	"github.com/FenixUzb/kinowatch-desktop/internal/app/kinopub"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/fsutil"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/httpx"
 )
 
 // defaultUserAgent matches the CLI: Cloudflare's cf_clearance is bound to the
@@ -39,13 +39,23 @@ const (
 
 // Settings holds user-configurable GUI defaults persisted between sessions.
 type Settings struct {
-	OutputPath  string   `json:"outputPath"`
-	Quality     string   `json:"quality"`
-	Container   string   `json:"container"`
-	Proxy       string   `json:"proxy"`
-	Verbosity   string   `json:"verbosity"`
-	Theme       string   `json:"theme"`
-	LibraryDirs []string `json:"libraryDirs"`
+	OutputPath string `json:"outputPath"`
+	// WorkDir keeps intermediate download files (.ts, .tmp, .hls-tmp) outside
+	// the output/media library while downloads run. Empty = next to the output file.
+	WorkDir              string   `json:"workDir"`
+	Quality              string   `json:"quality"`
+	Container            string   `json:"container"`
+	Proxy                string   `json:"proxy"`
+	Verbosity            string   `json:"verbosity"`
+	Theme                string   `json:"theme"`
+	WatchIntervalMinutes int      `json:"watchIntervalMinutes"`
+	RamBuffer            bool     `json:"ramBuffer"`
+	RamBufferLimitMB     int      `json:"ramBufferLimitMb"`
+	CleanNaming          bool     `json:"cleanNaming"`
+	ExternalSubtitles    bool     `json:"externalSubtitles"`
+	DesktopNotifications bool     `json:"desktopNotifications"`
+	AllowLAN             bool     `json:"allowLan"`
+	LibraryDirs          []string `json:"libraryDirs"`
 }
 
 func defaultSettings() Settings {
@@ -55,12 +65,42 @@ func defaultSettings() Settings {
 		out = filepath.Join(home, "Downloads", "kinopub")
 	}
 	return Settings{
-		OutputPath:  out,
-		Quality:     "1080p",
-		Container:   "mkv",
-		Verbosity:   "normal",
-		Theme:       "cinematic",
-		LibraryDirs: nil,
+		OutputPath:           out,
+		WorkDir:              "",
+		Quality:              "1080p",
+		Container:            "mkv",
+		Verbosity:            "normal",
+		Theme:                "auto",
+		WatchIntervalMinutes: defaultWatchIntervalMinutes,
+		RamBuffer:            true,
+		RamBufferLimitMB:     6144,
+		CleanNaming:          true,
+		ExternalSubtitles:    false,
+		DesktopNotifications: true,
+		AllowLAN:             false,
+		LibraryDirs:          nil,
+	}
+}
+
+func clampRamLimitMB(mb int) int {
+	if mb <= 0 {
+		return 2048
+	}
+	if mb < 256 {
+		return 256
+	}
+	if mb > 16384 {
+		return 16384
+	}
+	return mb
+}
+
+func normalizeThemeSetting(v string) string {
+	switch v {
+	case "auto", "light", "dark":
+		return v
+	default:
+		return "auto"
 	}
 }
 
@@ -105,6 +145,32 @@ func (s *settingsStore) load() {
 	if loaded.OutputPath != "" {
 		merged.OutputPath = loaded.OutputPath
 	}
+	// WorkDir and boolean toggles are preserved only when present in JSON so
+	// configs from older versions inherit sensible defaults.
+	var rawMap map[string]json.RawMessage
+	if json.Unmarshal(data, &rawMap) == nil {
+		if _, ok := rawMap["workDir"]; ok {
+			merged.WorkDir = strings.TrimSpace(loaded.WorkDir)
+		}
+		if _, ok := rawMap["ramBuffer"]; ok {
+			merged.RamBuffer = loaded.RamBuffer
+		}
+		if _, ok := rawMap["cleanNaming"]; ok {
+			merged.CleanNaming = loaded.CleanNaming
+		}
+		if _, ok := rawMap["externalSubtitles"]; ok {
+			merged.ExternalSubtitles = loaded.ExternalSubtitles
+		}
+		if _, ok := rawMap["desktopNotifications"]; ok {
+			merged.DesktopNotifications = loaded.DesktopNotifications
+		}
+		if _, ok := rawMap["allowLan"]; ok {
+			merged.AllowLAN = loaded.AllowLAN
+		}
+	}
+	if loaded.RamBufferLimitMB > 0 {
+		merged.RamBufferLimitMB = clampRamLimitMB(loaded.RamBufferLimitMB)
+	}
 	if loaded.Quality != "" {
 		merged.Quality = loaded.Quality
 	}
@@ -116,10 +182,26 @@ func (s *settingsStore) load() {
 		merged.Verbosity = loaded.Verbosity
 	}
 	if loaded.Theme != "" {
-		merged.Theme = loaded.Theme
+		merged.Theme = normalizeThemeSetting(loaded.Theme)
+	}
+	if loaded.WatchIntervalMinutes > 0 {
+		merged.WatchIntervalMinutes = clampWatchInterval(loaded.WatchIntervalMinutes)
 	}
 	merged.LibraryDirs = loaded.LibraryDirs
 	s.cur = merged
+}
+
+func clampWatchInterval(m int) int {
+	if m <= 0 {
+		return defaultWatchIntervalMinutes
+	}
+	if m < minWatchIntervalMinutes {
+		return minWatchIntervalMinutes
+	}
+	if m > maxWatchIntervalMinutes {
+		return maxWatchIntervalMinutes
+	}
+	return m
 }
 
 func (s *settingsStore) get() Settings {
@@ -135,6 +217,10 @@ func (s *settingsStore) save(in Settings) (Settings, error) {
 	if in.Container != "mp4" {
 		in.Container = "mkv"
 	}
+	in.WorkDir = strings.TrimSpace(in.WorkDir)
+	in.Theme = normalizeThemeSetting(in.Theme)
+	in.WatchIntervalMinutes = clampWatchInterval(in.WatchIntervalMinutes)
+	in.RamBufferLimitMB = clampRamLimitMB(in.RamBufferLimitMB)
 	in = cloneSettings(in)
 	if s.path == "" {
 		s.cur = in
@@ -166,11 +252,13 @@ type AudioSpecDTO struct {
 type RunRequest struct {
 	URL        string `json:"url"`
 	OutputPath string `json:"outputPath"`
-	Quality    string `json:"quality"`
-	Container  string `json:"container"`
-	Proxy      string `json:"proxy"`
-	Seasons    string `json:"seasons"`
-	Episodes   string `json:"episodes"`
+	// WorkDir for this run; the server fills it from saved settings when empty.
+	WorkDir   string `json:"workDir"`
+	Quality   string `json:"quality"`
+	Container string `json:"container"`
+	Proxy     string `json:"proxy"`
+	Seasons   string `json:"seasons"`
+	Episodes  string `json:"episodes"`
 	// EpisodeKeys is an explicit per-episode selection from the series browser,
 	// each formatted "S{season}E{episode}". When present it overrides Seasons /
 	// Episodes so the exact picked set downloads.
@@ -237,6 +325,9 @@ func buildRunConfig(req RunRequest) (domain.RunConfig, error) {
 	var extraFFmpeg []string
 	if req.FFmpegArgs != "" {
 		extraFFmpeg = splitShellArgs(req.FFmpegArgs)
+		if err := validateFFmpegArgs(extraFFmpeg); err != nil {
+			return domain.RunConfig{}, err
+		}
 	}
 
 	cfg := domain.RunConfig{
@@ -244,6 +335,7 @@ func buildRunConfig(req RunRequest) (domain.RunConfig, error) {
 		// queue should show one consistent (current) form.
 		InputURL:       httpx.CanonicalSiteURL(req.URL),
 		OutputPath:     req.OutputPath,
+		WorkDir:        strings.TrimSpace(req.WorkDir),
 		MaxConcurrency: episodeConcurrency,
 		MaxRetries:     episodeRetries,
 		// MinIntervalMS stays 0: a fixed delay before every request only slows

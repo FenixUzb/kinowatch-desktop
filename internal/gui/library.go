@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
-	"github.com/ZioSHik/kinopub-gui/internal/lib/fsutil"
-	"github.com/ZioSHik/kinopub-gui/internal/lib/mediainfo"
-	"github.com/ZioSHik/kinopub-gui/internal/services/kinopubapi"
-	"github.com/ZioSHik/kinopub-gui/internal/services/statestore"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/fsutil"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/mediainfo"
+	"github.com/FenixUzb/kinowatch-desktop/internal/services/kinopubapi"
+	"github.com/FenixUzb/kinowatch-desktop/internal/services/statestore"
 )
 
 const stateFileName = ".kinopub-state.json"
@@ -343,21 +343,139 @@ func resolveLibraryDir(dir string, roots []string) (string, error) {
 	return "", fmt.Errorf("folder is outside the configured library folders")
 }
 
-// deleteLibrarySeries removes a downloaded series directory (its files and state
-// file) from disk, after validating it is a kinopub download folder inside a
-// configured root.
-func deleteLibrarySeries(dir string, roots []string) error {
+// deleteLibrarySeries removes everything the app downloaded into a series folder:
+// the recorded files, their subtitles, unfinished segments and the state file.
+// Files the app has no record of are the user's own and stay where they are,
+// together with the folders holding them. It returns how many such files remain.
+func deleteLibrarySeries(dir string, roots []string) (kept int, err error) {
 	abs, err := resolveLibraryDir(dir, roots)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	return os.RemoveAll(abs)
+	stateFile := filepath.Join(abs, stateFileName)
+	err = statestore.LockedDelete(stateFile, func(state domain.DownloadState) error {
+		var paths []string
+		for _, rec := range state.Completed {
+			files, err := recordedFiles(abs, rec)
+			if err != nil {
+				return err
+			}
+			paths = append(paths, files...)
+		}
+		return removeEpisodeFiles(paths, nil)
+	})
+	if err != nil {
+		return 0, err
+	}
+	_ = os.Remove(filepath.Join(abs, ".poster-cover.jpg"))
+
+	// Whatever is left: drop unfinished segment folders, then every folder that
+	// ended up empty, deepest first. os.Remove refuses a folder with files in it.
+	var dirs []string
+	_ = filepath.WalkDir(abs, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if !d.IsDir() {
+			kept++
+			return nil
+		}
+		if strings.HasSuffix(d.Name(), ".ts.hls-tmp") {
+			if err := os.RemoveAll(path); err != nil {
+				kept++
+			}
+			return filepath.SkipDir
+		}
+		dirs = append(dirs, path)
+		return nil
+	})
+	for i := len(dirs) - 1; i >= 0; i-- {
+		_ = os.Remove(dirs[i])
+	}
+	return kept, nil
 }
 
-// deleteLibraryEpisode removes a single downloaded episode's file from disk and
-// drops its record from the series state file, so a watched episode stops taking
-// up space without discarding the rest of the series. When the deleted episode
-// was the last one, the whole series folder is removed.
+// recordedFiles resolves every file of a completed record to its real path. It
+// checks all versions before returning any, and resolves symlinked parents too,
+// so a state record cannot point at a file outside the series via a link.
+func recordedFiles(abs string, rec domain.CompletedRec) ([]string, error) {
+	var paths []string
+	for _, file := range rec.Files() {
+		if file.Path == "" {
+			continue
+		}
+		full := file.Path
+		if !filepath.IsAbs(full) {
+			full = filepath.Join(abs, full)
+		}
+		parent, err := filepath.EvalSymlinks(filepath.Dir(full))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		clean := filepath.Join(parent, filepath.Base(full))
+		rel, err := filepath.Rel(abs, clean)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return nil, fmt.Errorf("episode file is outside its series folder")
+		}
+		paths = append(paths, clean)
+	}
+	return paths, nil
+}
+
+// removeEpisodeFiles deletes the given videos and the subtitle files exported
+// next to them. keep lists videos that stay, whose subtitles must stay too.
+func removeEpisodeFiles(paths, keep []string) error {
+	for _, path := range paths {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove episode file: %w", err)
+		}
+	}
+	for _, path := range paths {
+		for _, sub := range sidecarSubtitles(path, keep) {
+			if err := os.Remove(sub); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("remove subtitles: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+// sidecarSubtitles lists the .srt files exported beside a video, named
+// "<video name>.<language>[.<n>].srt". A file whose name fits a longer-named
+// video in keep belongs to that one instead.
+func sidecarSubtitles(video string, keep []string) []string {
+	stemOf := func(p string) string {
+		return strings.ToLower(strings.TrimSuffix(filepath.Base(p), filepath.Ext(p)) + ".")
+	}
+	dir, stem := filepath.Dir(video), stemOf(video)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+next:
+	for _, e := range entries {
+		name := strings.ToLower(e.Name())
+		if e.IsDir() || !strings.HasPrefix(name, stem) || !strings.HasSuffix(name, ".srt") || len(name) <= len(stem)+len("srt") {
+			continue
+		}
+		for _, other := range keep {
+			if s := stemOf(other); len(s) >= len(stem) && filepath.Dir(other) == dir && strings.HasPrefix(name, s) {
+				continue next
+			}
+		}
+		out = append(out, filepath.Join(dir, e.Name()))
+	}
+	return out
+}
+
+// deleteLibraryEpisode removes a single downloaded episode's files (every
+// version and its subtitles) from disk and drops its record from the series
+// state file, so a watched episode stops taking up space without discarding the
+// rest of the series.
 func deleteLibraryEpisode(dir, key string, roots []string) error {
 	abs, err := resolveLibraryDir(dir, roots)
 	if err != nil {
@@ -367,54 +485,32 @@ func deleteLibraryEpisode(dir, key string, roots []string) error {
 	// The whole read-check-delete-write runs under the statestore path lock, so
 	// a download recording a completion into the same file at the same moment
 	// can neither be lost nor resurrect the record being deleted here.
-	err = statestore.LockedUpdate(stateFile, func(state *domain.DownloadState) (bool, error) {
+	return statestore.LockedUpdate(stateFile, func(state *domain.DownloadState) (bool, error) {
 		rec, ok := state.Completed[key]
 		if !ok {
 			return false, fmt.Errorf("episode %q not found in this download", key)
 		}
-
-		// Validate every version before deleting any. Resolve symlinked parents too,
-		// so a state record cannot remove a file outside the series via a directory link.
-		var paths []string
-		for _, file := range rec.Files() {
-			if file.Path == "" {
+		paths, err := recordedFiles(abs, rec)
+		if err != nil {
+			return false, err
+		}
+		var keep []string
+		for other, r := range state.Completed {
+			if other == key {
 				continue
 			}
-			full := file.Path
-			if !filepath.IsAbs(full) {
-				full = filepath.Join(abs, full)
-			}
-			parent, err := filepath.EvalSymlinks(filepath.Dir(full))
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			if err != nil {
-				return false, err
-			}
-			clean := filepath.Join(parent, filepath.Base(full))
-			rel, err := filepath.Rel(abs, clean)
-			if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				return false, fmt.Errorf("episode file is outside its series folder")
-			}
-			paths = append(paths, clean)
-		}
-		for _, path := range paths {
-			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return false, fmt.Errorf("remove episode file: %w", err)
+			if files, err := recordedFiles(abs, r); err == nil {
+				keep = append(keep, files...)
 			}
 		}
-
+		if err := removeEpisodeFiles(paths, keep); err != nil {
+			return false, err
+		}
+		// Keep the state file even when this was the last episode: scans omit an
+		// empty one, while a concurrent completion can still safely write to it.
 		delete(state.Completed, key)
-
 		return true, nil
 	})
-	if err != nil {
-		return err
-	}
-	// Keep the empty state file: scans omit it, while a concurrent completion can
-	// still safely write to this folder. Never remove unrelated user files.
-
-	return nil
 }
 
 // isSerialType reports whether a kino.watch item type denotes a series (serial,

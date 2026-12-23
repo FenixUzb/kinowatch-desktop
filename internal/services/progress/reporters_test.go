@@ -6,8 +6,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
-	"github.com/ZioSHik/kinopub-gui/internal/lib/logx"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/logx"
 )
 
 // findStrField returns a string field value by key, or nil.

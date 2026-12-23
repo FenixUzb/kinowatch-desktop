@@ -8,8 +8,10 @@ import { abortPendingRequests } from "./api";
 // instead of living only in React state that resets on refresh.
 
 export type Page =
+  | "home"
   | "tops"
   | "discover"
+  | "tv"
   | "download"
   | "queue"
   | "library"
@@ -21,13 +23,13 @@ export type Page =
   | "settings"
   | "profile";
 
-// Pages that own a nav-rail entry ("settings" among them) plus the two reached
-// only from inside the app: advanced "download" and "profile" (opened from the
-// sidebar account card). Listed so a bare legacy hash like "#queue" — or a typo
-// — still resolves to a valid page.
+// Pages that own a nav entry plus those reached from inside the app.
+// Listed so a bare legacy hash like "#queue" — or a typo — still resolves.
 export const PAGES: Page[] = [
+  "home",
   "tops",
   "discover",
+  "tv",
   "download",
   "queue",
   "library",
@@ -56,7 +58,7 @@ export interface Route {
 export function parseHash(hash: string): Route {
   const raw = hash.replace(/^#/, "").replace(/^\//, "");
   const segs = raw.split("/").filter(Boolean);
-  const page = (PAGES as string[]).includes(segs[0]) ? (segs[0] as Page) : "discover";
+  const page = (PAGES as string[]).includes(segs[0]) ? (segs[0] as Page) : "home";
   const route: Route = { page };
   for (let i = 1; i < segs.length; i += 2) {
     const key = segs[i];

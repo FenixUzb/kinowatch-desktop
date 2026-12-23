@@ -58,6 +58,7 @@ export function CollectionsPage({
   );
   const cols = usePaged<DiscoverCollection>({
     enabled: loggedIn && !collectionId,
+    cacheKey: "collections",
     sourceKey: sort,
     load: loadCollections,
     onAppendError: appendFailed,
@@ -66,6 +67,7 @@ export function CollectionsPage({
   const loadItems = useCallback((p: number) => api.discoverCollection(collectionId || "", p), [collectionId]);
   const feed = usePaged<DiscoverItem>({
     enabled: loggedIn && !!collectionId,
+    cacheKey: "collection",
     sourceKey: collectionId || "",
     load: loadItems,
     onAppendError: appendFailed,
@@ -163,7 +165,7 @@ function SortChip({ active, onClick, children }: { active: boolean; onClick: () 
   return (
     <button
       onClick={onClick}
-      className={`rounded-lg px-3 py-1.5 text-sm transition ${active ? "bg-gold-500/[0.14] text-gold-200" : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200"}`}
+      className={`rounded-lg px-3 py-1.5 text-sm transition ${active ? "bg-gold-500/[0.14] text-gold-200" : "text-slate-400 hover:bg-white/5 hover:text-slate-200"}`}
     >
       {children}
     </button>
@@ -183,11 +185,12 @@ function CollectionsGrid({
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
       {collections.map((c) => (
         <button key={c.id} onClick={() => onOpen(c)} className="group text-left" title={c.title}>
-          <div className="relative overflow-hidden rounded-xl bg-gradient-to-br from-ink-700 to-ink-850">
+          <div className="relative overflow-hidden rounded-xl bg-linear-to-br from-ink-700 to-ink-850">
             <img
               src={imgURL(c.poster)}
               alt={c.title}
               loading="lazy"
+              decoding="async"
               className="aspect-video w-full object-cover transition duration-200 group-hover:scale-[1.03]"
               onError={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = "hidden")}
             />

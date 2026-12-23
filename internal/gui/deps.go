@@ -15,16 +15,17 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ZioSHik/kinopub-gui/internal/app/kinopub"
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
-	"github.com/ZioSHik/kinopub-gui/internal/lib/httpx"
-	"github.com/ZioSHik/kinopub-gui/internal/services/downloader"
-	"github.com/ZioSHik/kinopub-gui/internal/services/hlsdownloader"
-	"github.com/ZioSHik/kinopub-gui/internal/services/kinopubapi"
-	"github.com/ZioSHik/kinopub-gui/internal/services/outputlayout"
-	"github.com/ZioSHik/kinopub-gui/internal/services/proxyprovider"
-	"github.com/ZioSHik/kinopub-gui/internal/services/scheduler"
-	"github.com/ZioSHik/kinopub-gui/internal/services/statestore"
+	"github.com/FenixUzb/kinowatch-desktop/internal/app/kinopub"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/httpx"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/procutil"
+	"github.com/FenixUzb/kinowatch-desktop/internal/services/downloader"
+	"github.com/FenixUzb/kinowatch-desktop/internal/services/hlsdownloader"
+	"github.com/FenixUzb/kinowatch-desktop/internal/services/kinopubapi"
+	"github.com/FenixUzb/kinowatch-desktop/internal/services/outputlayout"
+	"github.com/FenixUzb/kinowatch-desktop/internal/services/proxyprovider"
+	"github.com/FenixUzb/kinowatch-desktop/internal/services/scheduler"
+	"github.com/FenixUzb/kinowatch-desktop/internal/services/statestore"
 )
 
 // buildEngineDeps constructs the engine dependencies for one run. The source is
@@ -57,7 +58,12 @@ func buildEngineDeps(
 	}
 	httpClient := httpx.WithAuth(proxyProv.HTTPClient(), auth)
 
-	layout := outputlayout.New(cfg.Container)
+	var layout *outputlayout.Layout
+	if cfg.CleanNaming {
+		layout = outputlayout.NewClean(cfg.Container)
+	} else {
+		layout = outputlayout.New(cfg.Container)
+	}
 
 	outputDir := cfg.OutputPath
 	if outputDir == "" {
@@ -104,9 +110,21 @@ func buildEngineDeps(
 		// cfg.MaxConcurrency governs how many episodes download in parallel (see
 		// engine.runHLS); because the segment budget is shared rather than
 		// per-episode, the two don't multiply into a CDN flood.
-		HLSDownloader: hlsdownloader.New(httpClient, auth, logger,
-			hlsdownloader.WithProxy(proxyProv.ProxyURL()),
-			hlsdownloader.WithLimiter(limiter)),
+		HLSDownloader: func() *hlsdownloader.Downloader {
+			opts := []hlsdownloader.Option{
+				hlsdownloader.WithProxy(proxyProv.ProxyURL()),
+				hlsdownloader.WithLimiter(limiter),
+				hlsdownloader.WithSegmentStreaming(true),
+			}
+			if cfg.RamBuffer {
+				limitMB := cfg.RamBufferLimitMB
+				if limitMB <= 0 {
+					limitMB = 2048
+				}
+				opts = append(opts, hlsdownloader.WithRamBuffer(int64(limitMB)<<20))
+			}
+			return hlsdownloader.New(httpClient, auth, logger, opts...)
+		}(),
 	}
 
 	if chooser != nil {
@@ -137,6 +155,7 @@ func (realClock) After(d time.Duration) <-chan time.Time { return time.After(d) 
 func makeRunFunc() downloader.RunFunc {
 	return func(ctx context.Context, name string, args, env []string, stdout io.Writer) error {
 		cmd := exec.CommandContext(ctx, name, args...)
+		procutil.HideWindow(cmd)
 		if len(env) > 0 {
 			cmd.Env = append(os.Environ(), env...)
 		}

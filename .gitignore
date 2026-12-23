@@ -1,20 +1,13 @@
 .kiro
 
 # Built binaries
-/kinopub
-/kinopub-gui
-/kinopub-darwin-arm64
-/kinopub-darwin-amd64
-/kinopub-linux-amd64
-/kinopub-linux-arm64
-/kinopub-windows-amd64.exe
-/kinopub-android-arm64
-/kinopub-gui-darwin-arm64
-/kinopub-gui-darwin-amd64
-/kinopub-gui-linux-amd64
-/kinopub-gui-linux-arm64
-/kinopub-gui-windows-amd64.exe
-/kinopub-gui-android-arm64
+/kinowatch-desktop
+/kinowatch-desktop-darwin-arm64
+/kinowatch-desktop-darwin-amd64
+/kinowatch-desktop-linux-amd64
+/kinowatch-desktop-linux-arm64
+/kinowatch-desktop-windows-amd64.exe
+/kinowatch-desktop-android-arm64
 # GUI release archives produced by `make release-gui` / the release workflow.
 /*.tar.gz
 /*.zip
@@ -46,4 +39,7 @@ web/coverage/
 dist-app/
 
 # generated Windows resource (icon/version) — produced by `make winsyso` / CI
-cmd/kinopub-gui/*.syso
+cmd/kinowatch-desktop/*.syso
+
+# Local Windows builds
+/*.exe

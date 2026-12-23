@@ -40,6 +40,7 @@ import { completedSignal, itemIdFromURL } from "../lib/queue";
 import { EmptyState, Modal, PosterImage, Spinner } from "../components/ui";
 import { JobCard } from "../components/JobCard";
 import { TitleDetail } from "../components/TitleDetail";
+import { WatchList } from "../components/WatchList";
 
 // Shared empty array so `s.episodes ?? NO_EPISODES` keeps a stable identity and
 // the memos below don't recompute on every render.
@@ -166,13 +167,14 @@ function useSeriesActions(s: LibrarySeries, onDeleted: () => void) {
   };
 
   const remove = async () => {
-    if (!window.confirm(t("Delete “{title}” and all its files from disk? This cannot be undone.", { title: s.title }))) {
+    if (!window.confirm(t("Delete “{title}” and everything the app downloaded for it? Your own files in the folder stay. This cannot be undone.", { title: s.title }))) {
       return;
     }
     setDeleting(true);
     try {
-      await api.deleteLibrary(s.dir);
-      toast(t("Deleted “{title}”", { title: s.title }), "success");
+      const { keptFiles } = await api.deleteLibrary(s.dir);
+      const done = t("Deleted “{title}”", { title: s.title });
+      toast(keptFiles ? `${done}. ${t("Files that are not from the app were kept: {n}", { n: keptFiles })}` : done, "success");
       onDeleted();
     } catch (e: any) {
       toast(e.message || t("Delete failed"), "error");
@@ -220,7 +222,7 @@ function FileVersions({ episode }: { episode: LibraryEpisode }) {
       {[episode, ...episode.versions].map((file) => (
         <button
           key={file.path}
-          className="rounded bg-white/5 px-2 py-1 text-xs text-slate-400 disabled:opacity-40"
+          className="rounded-sm bg-white/5 px-2 py-1 text-xs text-slate-400 disabled:opacity-40"
           title={[file.resolution, ...(file.audio || [])].filter(Boolean).join(" · ")}
           disabled={!file.exists}
           onClick={(event) => {
@@ -270,12 +272,12 @@ function EpisodeFile({ file, episodeKey, onOpen }: {
         </div>
         <div className="flex flex-wrap gap-1.5 text-xs leading-relaxed">
           {voices.length ? voices.map((voice) => (
-            <span key={voice} className="max-w-full break-words rounded-md bg-sky-400/[0.07] px-2 py-0.5 text-sky-200/80">{voice}</span>
+            <span key={voice} className="max-w-full wrap-break-word rounded-md bg-sky-400/[0.07] px-2 py-0.5 text-sky-200/80">{voice}</span>
           )) : <span className="text-slate-500">{t("Voiceover not recorded")}</span>}
         </div>
       </div>
       <button
-        className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-lg border border-gold-500/15 bg-gold-500/[0.08] px-3 text-xs font-medium text-gold-200 transition hover:border-gold-500/35 hover:bg-gold-500/[0.15] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-500/60 disabled:cursor-not-allowed disabled:border-white/[0.05] disabled:bg-white/[0.02] disabled:text-slate-600"
+        className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-lg border border-gold-500/15 bg-gold-500/8 px-3 text-xs font-medium text-gold-200 transition hover:border-gold-500/35 hover:bg-gold-500/15 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-gold-500/60 disabled:cursor-not-allowed disabled:border-white/5 disabled:bg-white/2 disabled:text-slate-600"
         aria-label={t("Play {episode} · {quality}", { episode: episodeKey, quality: `${resolution} · ${format}` })}
         title={file.exists ? t("Play") : t("File missing")}
         disabled={!file.exists}
@@ -305,13 +307,13 @@ function EpisodeRow({
   const available = files.some((file) => file.exists);
   const title = e.title || t("Episode {n}", { n: e.episode });
   return (
-    <article aria-label={`${e.key} · ${title}`} className="rounded-xl border border-white/[0.07] bg-white/[0.015] px-3 py-3 sm:px-4">
+    <article aria-label={`${e.key} · ${title}`} className="rounded-xl border border-white/[0.07] bg-white/1.5 px-3 py-3 sm:px-4">
       <div className="mb-2 flex items-start gap-2.5">
-        <span className="inline-flex min-h-7 shrink-0 items-center gap-1.5 rounded-md bg-white/[0.04] px-2 font-mono text-[11px] text-slate-400">
+        <span className="inline-flex min-h-7 shrink-0 items-center gap-1.5 rounded-md bg-white/4 px-2 font-mono text-[11px] text-slate-400">
           {available ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400/80" /> : <XCircle className="h-3.5 w-3.5 text-ember-400/80" />}
           {e.key}
         </span>
-        <h4 className="min-w-0 flex-1 break-words pt-0.5 text-sm font-medium leading-relaxed text-slate-200">{title}</h4>
+        <h4 className="min-w-0 flex-1 wrap-break-word pt-0.5 text-sm font-medium leading-relaxed text-slate-200">{title}</h4>
         <button
           className="shrink-0 rounded-md p-1.5 text-slate-600 transition hover:bg-ember-500/10 hover:text-ember-300 focus-visible:text-ember-300 disabled:opacity-40"
           aria-label={t("Delete {episode} from disk", { episode: e.key })}
@@ -322,7 +324,7 @@ function EpisodeRow({
           {busy ? <Spinner className="h-4 w-4" /> : <Trash2 className="h-4 w-4" />}
         </button>
       </div>
-      <div className="divide-y divide-white/[0.06] sm:ml-[5.5rem]">
+      <div className="divide-y divide-white/6 sm:ml-22">
         {files.map((file) => <EpisodeFile key={file.path} file={file} episodeKey={e.key} onOpen={onOpen} />)}
       </div>
     </article>
@@ -351,7 +353,7 @@ function EpisodeList({
               {t("Season {n}", { n: season })}
             </span>
             <span className="text-[11px] text-slate-600">{t("{n} ep", { n: eps.length })}</span>
-            <span className="h-px flex-1 bg-white/[0.06]" />
+            <span className="h-px flex-1 bg-white/6" />
           </div>
           <div className="space-y-2">
             {eps.map((e) => (
@@ -380,7 +382,7 @@ function GenreChips({ genres, onPick }: { genres: string[]; onPick: (genre: stri
       {genres.slice(0, MAX_GENRES).map((g) => (
         <button
           key={g}
-          className="rounded-md border border-white/[0.07] bg-white/[0.03] px-2 py-0.5 text-[11px] text-slate-400 transition hover:border-gold-500/30 hover:bg-gold-500/[0.08] hover:text-gold-200"
+          className="rounded-md border border-white/[0.07] bg-white/3 px-2 py-0.5 text-[11px] text-slate-400 transition hover:border-gold-500/30 hover:bg-gold-500/8 hover:text-gold-200"
           onClick={() => onPick(g)}
           title={t("Show only this genre")}
         >
@@ -461,7 +463,7 @@ function SeriesCard({ s, onDeleted, onOpenCard, onPickGenre }: CardProps) {
   if (s.updatedAt) facts.push(<span key="when">{relTime(s.updatedAt, t)}</span>);
 
   return (
-    <div className="card animate-fade-in overflow-hidden transition hover:border-white/[0.12]">
+    <div className="card animate-fade-in overflow-hidden transition hover:border-white/12">
       <div className="flex gap-4 p-4">
         {/* The poster is a shortcut to the catalog card when we can open one; a
             plain image otherwise, so it isn't announced as a dead button.
@@ -474,13 +476,13 @@ function SeriesCard({ s, onDeleted, onOpenCard, onPickGenre }: CardProps) {
             onClick={() => onOpenCard(itemId)}
             title={t("Open card")}
           >
-            <PosterImage url={s.posterUrl} alt={s.title} className="aspect-[2/3] w-20 rounded-lg border border-white/[0.08]" />
+            <PosterImage url={s.posterUrl} alt={s.title} className="aspect-2/3 w-20 rounded-lg border border-white/8" />
           </button>
         ) : (
           <PosterImage
             url={s.posterUrl}
             alt={s.title}
-            className="aspect-[2/3] w-20 shrink-0 self-start rounded-lg border border-white/[0.08]"
+            className="aspect-2/3 w-20 shrink-0 self-start rounded-lg border border-white/8"
           />
         )}
 
@@ -511,7 +513,7 @@ function SeriesCard({ s, onDeleted, onOpenCard, onPickGenre }: CardProps) {
           )}
 
           {(missing > 0 || (single && !single.exists)) && (
-            <p className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-ember-500/[0.08] px-2 py-1 text-xs text-ember-400">
+            <p className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-ember-500/8 px-2 py-1 text-xs text-ember-400">
               <XCircle className="h-3.5 w-3.5 shrink-0" />
               {single ? t("File missing") : t("{n} missing", { n: missing })}
             </p>
@@ -563,7 +565,7 @@ function SeriesCard({ s, onDeleted, onOpenCard, onPickGenre }: CardProps) {
       </div>
 
       {open && hasList && (
-        <div className="border-t border-white/[0.05] bg-black/20 p-3">
+        <div className="border-t border-white/5 bg-black/20 p-3">
           <EpisodeList
             bySeason={bySeason}
             removingKey={removingKey}
@@ -611,8 +613,8 @@ function SeriesTile({ s, onDeleted, onOpenCard, onPickGenre }: CardProps) {
 
   return (
     <div className="group animate-fade-in">
-      <div className="relative overflow-hidden rounded-xl border border-white/[0.08] transition group-hover:border-white/[0.16]">
-        <PosterImage url={s.posterUrl} alt={s.title} className="aspect-[2/3] w-full" />
+      <div className="relative overflow-hidden rounded-xl border border-white/8 transition group-hover:border-white/16">
+        <PosterImage url={s.posterUrl} alt={s.title} className="aspect-2/3 w-full" />
 
         {/* The whole poster is the primary action; the overlay below sits on top
             of it and takes over once it appears. */}
@@ -626,7 +628,7 @@ function SeriesTile({ s, onDeleted, onOpenCard, onPickGenre }: CardProps) {
         {/* Markers don't take pointer events, so they never eat the poster click. */}
         <span
           className={clsx(
-            "pointer-events-none absolute left-1.5 top-1.5 z-20 grid h-6 w-6 place-items-center rounded-md bg-black/70 backdrop-blur-sm",
+            "pointer-events-none absolute left-1.5 top-1.5 z-20 grid h-6 w-6 place-items-center rounded-md bg-black/70 backdrop-blur-xs",
             s.isMovie ? "text-sky-300" : "text-violet-300",
           )}
           title={s.isMovie ? t("Movie") : t("Serial")}
@@ -635,14 +637,14 @@ function SeriesTile({ s, onDeleted, onOpenCard, onPickGenre }: CardProps) {
         </span>
         {(missing > 0 || (single && !single.exists)) && (
           <span
-            className="pointer-events-none absolute right-1.5 top-1.5 z-20 grid h-6 w-6 place-items-center rounded-md bg-black/70 text-ember-400 backdrop-blur-sm"
+            className="pointer-events-none absolute right-1.5 top-1.5 z-20 grid h-6 w-6 place-items-center rounded-md bg-black/70 text-ember-400 backdrop-blur-xs"
             title={single ? t("File missing") : t("{n} missing", { n: missing })}
           >
             <XCircle className="h-3.5 w-3.5" />
           </span>
         )}
         {quality && (
-          <span className="pointer-events-none absolute bottom-1.5 left-1.5 z-20 rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200 backdrop-blur-sm">
+          <span className="pointer-events-none absolute bottom-1.5 left-1.5 z-20 rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200 backdrop-blur-xs">
             {quality}
           </span>
         )}
@@ -689,7 +691,7 @@ function SeriesTile({ s, onDeleted, onOpenCard, onPickGenre }: CardProps) {
           <div className="flex items-center gap-1.5">
             {canOpenCard && (
               <button
-                className="rounded-lg bg-white/10 p-2 text-slate-100 transition hover:bg-white/20"
+                className="rounded-lg bg-pure/15 p-2 text-pure transition hover:bg-pure/25"
                 onClick={() => onOpenCard(itemId)}
                 title={t("Open card")}
               >
@@ -697,14 +699,14 @@ function SeriesTile({ s, onDeleted, onOpenCard, onPickGenre }: CardProps) {
               </button>
             )}
             <button
-              className="rounded-lg bg-white/10 p-2 text-slate-100 transition hover:bg-white/20"
+              className="rounded-lg bg-pure/15 p-2 text-pure transition hover:bg-pure/25"
               onClick={() => openPath(s.dir)}
               title={t("Open folder")}
             >
               <FolderOpen className="h-4 w-4" />
             </button>
             <button
-              className="rounded-lg bg-white/10 p-2 text-ember-300 transition hover:bg-ember-500/25 hover:text-ember-200"
+              className="rounded-lg bg-pure/15 p-2 text-ember-300 transition hover:bg-ember-500/30 hover:text-pure"
               onClick={remove}
               disabled={deleting}
               title={t("Delete")}
@@ -748,7 +750,7 @@ function SeriesTile({ s, onDeleted, onOpenCard, onPickGenre }: CardProps) {
         scrollable
         title={
           <span className="flex min-w-0 flex-col gap-1 pr-2">
-            <span className="break-words">{s.title}</span>
+            <span className="wrap-break-word">{s.title}</span>
             <span className="text-xs font-normal text-slate-500">{t("{n} episodes", { n: episodes.length })} · {t("{n} files", { n: episodes.reduce((count, e) => count + episodeFiles(e).filter((file) => file.exists).length, 0) })}</span>
           </span>
         }
@@ -775,7 +777,7 @@ function TypeChip({ active, count, onClick, children }: { active: boolean; count
     <button
       onClick={onClick}
       className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm transition ${
-        active ? "bg-gold-500/[0.14] text-gold-200" : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200"
+        active ? "bg-gold-500/[0.14] text-gold-200" : "text-slate-400 hover:bg-white/5 hover:text-slate-200"
       }`}
     >
       {children}
@@ -785,7 +787,7 @@ function TypeChip({ active, count, onClick, children }: { active: boolean; count
 }
 
 export function LibraryPage({ onNew }: { onNew: () => void }) {
-  const { toast, jobs } = useApp();
+  const { toast, jobs, watches = [], disk } = useApp();
   const { t } = useI18n();
   const [data, setData] = useState<LibraryResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -935,7 +937,23 @@ export function LibraryPage({ onNew }: { onNew: () => void }) {
                 : t("Downloads found in your output folders")}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {disk && disk.totalBytes > 0 && (
+            <span
+              className={clsx(
+                "chip tabular-nums",
+                disk.freeBytes < 2 * 1024 ** 3
+                  ? "border-ember-500/35 bg-ember-500/15 text-ember-300"
+                  : disk.freeBytes < 10 * 1024 ** 3
+                    ? "border-gold-500/30 bg-gold-500/10 text-gold-300"
+                    : "border-white/10 bg-white/4 text-slate-400",
+              )}
+              title={`${disk.path}: ${bytes(disk.freeBytes)} / ${bytes(disk.totalBytes)}`}
+            >
+              <HardDrive className="h-3.5 w-3.5" />
+              {t("Free: {free}", { free: bytes(disk.freeBytes) })}
+            </span>
+          )}
           <button className="btn-ghost" onClick={onNew} title={t("Download by a kino.watch link")}>
             <Link2 className="h-4 w-4" /> {t("Advanced download")}
           </button>
@@ -960,7 +978,7 @@ export function LibraryPage({ onNew }: { onNew: () => void }) {
             {liveJobs.length > 0 && (
               <span className="chip border-gold-500/25 bg-gold-500/10 text-gold-300">{liveJobs.length}</span>
             )}
-            <span className="h-px flex-1 bg-white/[0.06]" />
+            <span className="h-px flex-1 bg-white/6" />
             {dismissable > 0 && (
               <button className="btn-ghost px-3 py-1.5 text-xs" onClick={clearFinished}>
                 <Trash2 className="h-3.5 w-3.5" /> {t("Clear finished")}
@@ -977,11 +995,13 @@ export function LibraryPage({ onNew }: { onNew: () => void }) {
         </section>
       )}
 
+      <WatchList onOpenCard={(id) => pushRoute({ page: "library", itemId: id })} />
+
       {scanned && liveJobs.length > 0 && series.length > 0 && (
         <div className="flex items-center gap-3 pt-1">
           <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-400">{t("On disk")}</h2>
-          <span className="chip border-white/10 bg-white/[0.04] text-slate-400">{series.length}</span>
-          <span className="h-px flex-1 bg-white/[0.06]" />
+          <span className="chip border-white/10 bg-white/4 text-slate-400">{series.length}</span>
+          <span className="h-px flex-1 bg-white/6" />
         </div>
       )}
 
@@ -998,7 +1018,7 @@ export function LibraryPage({ onNew }: { onNew: () => void }) {
             />
             {query && (
               <button
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-500 transition hover:bg-white/[0.06] hover:text-slate-200"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-500 transition hover:bg-white/6 hover:text-slate-200"
                 onClick={() => setQuery("")}
                 title={t("Clear search")}
               >
@@ -1008,7 +1028,7 @@ export function LibraryPage({ onNew }: { onNew: () => void }) {
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-1 rounded-xl border border-white/[0.06] bg-white/[0.02] p-1">
+            <div className="flex items-center gap-1 rounded-xl border border-white/6 bg-white/2 p-1">
               <TypeChip active={typeTab === "all"} count={counts.all} onClick={() => setTypeTab("all")}>{t("All")}</TypeChip>
               <TypeChip active={typeTab === "movies"} count={counts.movies} onClick={() => setTypeTab("movies")}>
                 <Film className="h-3.5 w-3.5" /> {t("Movies")}
@@ -1032,11 +1052,11 @@ export function LibraryPage({ onNew }: { onNew: () => void }) {
                 <option value="title">{t("Name (A–Z)")}</option>
                 <option value="size">{t("Largest first")}</option>
               </select>
-              <div className="flex items-center gap-1 rounded-xl border border-white/[0.06] bg-white/[0.02] p-1">
+              <div className="flex items-center gap-1 rounded-xl border border-white/6 bg-white/2 p-1">
                 <button
                   className={clsx(
                     "rounded-lg p-1.5 transition",
-                    view === "list" ? "bg-gold-500/[0.14] text-gold-200" : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200",
+                    view === "list" ? "bg-gold-500/[0.14] text-gold-200" : "text-slate-400 hover:bg-white/5 hover:text-slate-200",
                   )}
                   onClick={() => setViewMode("list")}
                   title={t("List view")}
@@ -1046,7 +1066,7 @@ export function LibraryPage({ onNew }: { onNew: () => void }) {
                 <button
                   className={clsx(
                     "rounded-lg p-1.5 transition",
-                    view === "grid" ? "bg-gold-500/[0.14] text-gold-200" : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200",
+                    view === "grid" ? "bg-gold-500/[0.14] text-gold-200" : "text-slate-400 hover:bg-white/5 hover:text-slate-200",
                   )}
                   onClick={() => setViewMode("grid")}
                   title={t("Tiles view")}
@@ -1079,7 +1099,7 @@ export function LibraryPage({ onNew }: { onNew: () => void }) {
           </div>
         )
       ) : series.length === 0 ? (
-        liveJobs.length > 0 ? null : (
+        liveJobs.length > 0 || watches.length > 0 ? null : (
           <EmptyState
             icon={<LibraryIcon className="h-7 w-7" />}
             title={t("Nothing downloaded yet")}

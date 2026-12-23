@@ -1,14 +1,16 @@
-import { useCallback, useState } from "react";
-import { Flame, LayoutGrid } from "lucide-react";
+import { useCallback, useMemo, useState } from "react";
+import { Disc3, Flame, LayoutGrid } from "lucide-react";
 import { api, type DiscoverItem, type TopKind } from "../api";
 import { CATEGORIES } from "../categories";
 import { useApp } from "../store";
 import { useI18n } from "../i18n";
+import { filterContentItems, usePrefs } from "../lib/prefs";
 import { dismiss, pushRoute, replaceRoute, useRoute } from "../router";
 import { usePaged } from "../usePaged";
 import { EmptyState } from "../components/ui";
 import { CatalogError, ItemsGrid, ListSpinner, SignInGate, SkeletonGrid } from "../components/catalog";
 import { TitleDetail } from "../components/TitleDetail";
+import { saveCatalogPreset } from "./Discover";
 
 // kino.watch's three charts (/v1/items/{fresh,hot,popular}) — the lists the site
 // itself opens with. They are dedicated endpoints, not a sort over the catalog:
@@ -45,6 +47,7 @@ export function TopsPage({
 }) {
   const { kpauth, toast } = useApp();
   const { t } = useI18n();
+  const [prefs] = usePrefs();
   const loggedIn = kpauth.loggedIn;
 
   const detailId = useRoute().itemId ?? null;
@@ -57,10 +60,12 @@ export function TopsPage({
   const load = useCallback((p: number) => api.discoverTop(kind, type, p), [kind, type]);
   const feed = usePaged<DiscoverItem>({
     enabled: loggedIn,
+    cacheKey: "tops",
     sourceKey: `${kind}:${type}`,
     load,
     onAppendError: (m) => toast(m || t("Catalog request failed"), "error"),
   });
+  const visibleItems = useMemo(() => filterContentItems(feed.items, prefs), [feed.items, prefs]);
 
   if (!loggedIn) {
     return (
@@ -89,16 +94,31 @@ export function TopsPage({
         {TYPES.map((c) => (
           <TypeChip key={c.key} active={type === c.type} icon={c.icon} label={t(c.label)} onClick={() => setType(c.type)} />
         ))}
+        <TypeChip
+          active={false}
+          icon={Disc3}
+          label={t("Anime only")}
+          onClick={() => {
+            saveCatalogPreset({ category: "anime", genre: "", sort: kind === "popular" ? "views-" : "updated-" });
+            pushRoute({ page: "discover" });
+          }}
+        />
       </div>
 
       {feed.error && feed.items.length === 0 ? (
         <CatalogError onRetry={feed.reload} onOpenSettings={onOpenSettings} />
       ) : feed.loading && feed.items.length === 0 ? (
         <SkeletonGrid />
-      ) : feed.items.length === 0 ? (
-        <EmptyState icon={<Flame className="h-6 w-6" />} title={t("This chart is empty right now")} />
+      ) : visibleItems.length === 0 ? (
+        // A page may be hidden whole by the content filters; more may follow.
+        feed.loading || feed.hasMore ? null : (
+          <EmptyState
+            icon={<Flame className="h-6 w-6" />}
+            title={feed.items.length ? t("Your content filters hide everything here") : t("This chart is empty right now")}
+          />
+        )
       ) : (
-        <ItemsGrid items={feed.items} onOpen={(it) => pushRoute({ page: "tops", itemId: it.id })} />
+        <ItemsGrid items={visibleItems} onOpen={(it) => pushRoute({ page: "tops", itemId: it.id })} />
       )}
 
       {feed.loading && feed.items.length > 0 && <ListSpinner />}
@@ -133,7 +153,7 @@ function Chip({ active, onClick, children }: { active: boolean; onClick: () => v
   return (
     <button
       onClick={onClick}
-      className={`rounded-lg px-3 py-1.5 text-sm transition ${active ? "bg-gold-500/[0.14] text-gold-200" : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200"}`}
+      className={`rounded-lg px-3 py-1.5 text-sm transition ${active ? "bg-gold-500/[0.14] text-gold-200" : "text-slate-400 hover:bg-white/5 hover:text-slate-200"}`}
     >
       {children}
     </button>
@@ -154,7 +174,7 @@ function TypeChip({
   return (
     <button
       onClick={onClick}
-      className={`flex shrink-0 items-center gap-2 rounded-xl px-3 py-2 text-sm transition ${active ? "bg-gold-500/[0.14] text-gold-200" : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200"}`}
+      className={`flex shrink-0 items-center gap-2 rounded-xl px-3 py-2 text-sm transition ${active ? "bg-gold-500/[0.14] text-gold-200" : "text-slate-400 hover:bg-white/5 hover:text-slate-200"}`}
     >
       <Icon className="h-4 w-4" />
       {label}

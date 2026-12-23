@@ -27,7 +27,11 @@ func openOnWindows(ctx context.Context, path string, reveal bool) error {
 		cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `explorer.exe /select,"` + q + `"`}
 	} else {
 		cmd = exec.CommandContext(ctx, "cmd.exe")
-		cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `cmd.exe /c start "" "` + q + `"`}
+		cmd.SysProcAttr = &syscall.SysProcAttr{
+			CmdLine:       `cmd.exe /c start "" "` + q + `"`,
+			HideWindow:    true,
+			CreationFlags: 0x08000000,
+		}
 	}
 	_ = cmd.Run()
 	return nil

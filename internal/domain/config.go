@@ -39,20 +39,35 @@ const (
 
 // RunConfig holds all configuration for a single download run.
 type RunConfig struct {
-	InputURL        string
-	OutputPath      string // "" → cwd (Req 11.1)
-	MaxConcurrency  int    // [1,16], default 2 (Req 4.1, 4.2)
-	MaxRetries      int    // default 5 (Req 5.6)
-	MinIntervalMS   int    // [0,60000] (Req 4.5)
-	ProxyURL        string // explicit proxy; "" → system/direct
-	Quality         Quality
-	Verbosity       Verbosity // default Normal (Req 14.1)
-	FFmpegPath      string    // default "ffmpeg" on PATH (Req 7.3)
-	LogFilePath     string    // "" → no file sink (Req 13.7)
-	Container       Container
-	ForceRedownload bool      // (Req 12.4)
-	SeasonSel       Selection // (Req 15.5)
-	EpisodeSel      Selection // (Req 15.5)
+	InputURL   string
+	OutputPath string // "" → cwd (Req 11.1)
+	// WorkDir, when set, holds intermediate download files (HLS segments, .ts,
+	// ffmpeg .tmp, chunked .raw/.part) so they stay out of the media library
+	// until the finished file is moved atomically into place.
+	WorkDir string
+	// RamBuffer downloads HLS segments into memory and feeds ffmpeg over a
+	// local loopback stream so only the final muxed file touches the disk.
+	// Falls back to WorkDir automatically if RamBufferLimitMB is exceeded.
+	RamBuffer        bool
+	RamBufferLimitMB int
+	// CleanNaming produces TV/DLNA-friendly folder and file names (movies
+	// directly in "Title (Year)/Title (Year).mkv", episodes as "S01E01 - Title.mkv").
+	CleanNaming bool
+	// ExternalSubtitles copies downloaded subtitles next to the final media file
+	// as sidecar .srt files for TVs/DLNA players that ignore embedded tracks.
+	ExternalSubtitles bool
+	MaxConcurrency    int    // [1,16], default 2 (Req 4.1, 4.2)
+	MaxRetries        int    // default 5 (Req 5.6)
+	MinIntervalMS     int    // [0,60000] (Req 4.5)
+	ProxyURL          string // explicit proxy; "" → system/direct
+	Quality           Quality
+	Verbosity         Verbosity // default Normal (Req 14.1)
+	FFmpegPath        string    // default "ffmpeg" on PATH (Req 7.3)
+	LogFilePath       string    // "" → no file sink (Req 13.7)
+	Container         Container
+	ForceRedownload   bool      // (Req 12.4)
+	SeasonSel         Selection // (Req 15.5)
+	EpisodeSel        Selection // (Req 15.5)
 	// SelectedEpisodes, when non-empty, is an explicit allow-list of episodes to
 	// download (matched by Season+Episode). It takes precedence over SeasonSel /
 	// EpisodeSel and lets the GUI send an exact, per-episode selection that the

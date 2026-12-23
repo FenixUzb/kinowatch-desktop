@@ -43,7 +43,7 @@ go run "$ROOT/scripts/icogen" -o "$OUT/icon.ico" \
 rm -rf "$TMP"
 
 # --- tray icons embedded into the GUI binary (go:embed needs them in-package) ---
-cp "$OUT/icon-256.png" "$ROOT/cmd/kinopub-gui/trayicon.png"
-cp "$OUT/icon.ico"     "$ROOT/cmd/kinopub-gui/trayicon.ico"
+cp "$OUT/icon-256.png" "$ROOT/cmd/kinowatch-desktop/trayicon.png"
+cp "$OUT/icon.ico"     "$ROOT/cmd/kinowatch-desktop/trayicon.ico"
 
-echo "Generated:"; ls -la "$OUT"; echo "Embedded: cmd/kinopub-gui/trayicon.{png,ico}"
+echo "Generated:"; ls -la "$OUT"; echo "Embedded: cmd/kinowatch-desktop/trayicon.{png,ico}"

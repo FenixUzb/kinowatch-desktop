@@ -10,6 +10,7 @@ vi.mock("../api", async (original) => ({
   ...(await original<typeof import("../api")>()),
   api: { startJob: mocks.start, discoverItem: mocks.detail, libraryDownloaded: mocks.downloaded, discoverSimilar: async () => ({items: []}) },
 }));
+vi.mock("./Player", () => ({Player: (p: {season?: number; episode?: number}) => <div data-testid="player">{`S${p.season}E${p.episode}`}</div>}));
 vi.mock("../store", () => ({useApp: () => ({
   settings: {quality: "1080p", container: "mkv", outputPath: "/downloads"},
   ffmpeg: {ffmpegFound: true}, jobs: mocks.jobs, toast: vi.fn(),
@@ -62,10 +63,10 @@ it("clearing all voiceovers keeps existing video unchecked and explains why down
   expect(screen.getByRole("button",{name: "Choose a voiceover"})).toBeDisabled();
   expect(screen.getByText("8 of 9 downloaded")).toBeInTheDocument();
   for (let number = 1; number <= 8; number++) {
-    expect(screen.getByRole("button",{name: new RegExp(`^${number} Episode ${number} `)}))
-      .toHaveAttribute("aria-pressed","false");
+    expect(screen.getByRole("checkbox",{name: `Select episode S1E${number}`}))
+      .toHaveAttribute("aria-checked","false");
   }
-  expect(screen.getByRole("button",{name: /^9 Episode 9/})).toHaveAttribute("aria-pressed","true");
+  expect(screen.getByRole("checkbox",{name: "Select episode S1E9"})).toHaveAttribute("aria-checked","true");
   expect(screen.queryByText(/downloaded episodes match the selected quality and voiceover/)).not.toBeInTheDocument();
 });
 
@@ -170,7 +171,7 @@ it("preserves an explicitly selected season when its voiceover is chosen", async
   await useSeasonCatalog();
   render(<I18nProvider><TitleDetail id="8867" onClose={vi.fn()} onPick={vi.fn()} /></I18nProvider>);
   await act(async () => {});
-  fireEvent.click(screen.getByRole("button", {name: "Deselect all"}));
+  fireEvent.click(screen.getByRole("checkbox", {name: "Deselect all"}));
   fireEvent.click(screen.getAllByTitle("Toggle season")[1]);
   fireEvent.click(within(screen.getByLabelText("Season 6 voiceovers")).getByRole("button", {name: "Дубляж · РенТВ",hidden: true}));
   await act(async () => {fireEvent.click(screen.getByRole("button", {name: "Download (1)"}));});
@@ -197,8 +198,8 @@ it.each(["season", "episode", "all"])("hides voiceovers after deselecting %s and
   await act(async () => {});
   fireEvent.click(within(screen.getByLabelText("Season 1 voiceovers")).getByRole("button", {name: "Дубляж"}));
   if (mode === "season") fireEvent.click(screen.getAllByTitle("Toggle season")[0]);
-  else if (mode === "episode") fireEvent.click(screen.getByRole("button", {name: /^1 Pilot/}));
-  else fireEvent.click(screen.getByRole("button", {name: "Deselect all"}));
+  else if (mode === "episode") fireEvent.click(screen.getByRole("checkbox", {name: "Select episode S1E1"}));
+  else fireEvent.click(screen.getByRole("checkbox", {name: "Deselect all"}));
   expect(screen.queryByLabelText("Season 1 voiceovers")).not.toBeInTheDocument();
   if (mode === "all") expect(screen.queryByRole("heading", {name: "Voiceover"})).not.toBeInTheDocument();
   fireEvent.click(screen.getAllByTitle("Toggle season")[0]);
@@ -220,4 +221,75 @@ it("submits only the explicitly chosen movie rendition and never creates season 
   expect(mocks.start).toHaveBeenCalledTimes(1);
   expect(mocks.start.mock.calls[0][0].audioSpecs).toEqual(audioSelectionSpecs([surround]));
   expect(mocks.start.mock.calls[0][0].episodeKeys).toBeUndefined();
+});
+
+it("closes when clicking the top-right close button above the hero", async () => {
+  const onClose = vi.fn();
+  render(<I18nProvider><TitleDetail id="77890" onClose={onClose} onPick={vi.fn()} /></I18nProvider>);
+  await act(async () => {});
+  const closeBtn = screen.getByRole("button", { name: "Close" });
+  expect(closeBtn.className).toContain("z-40");
+  fireEvent.click(closeBtn);
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+it("remembers unchecked seasons and selected voiceover across reopens and supports single-episode download", async () => {
+  await useSeasonCatalog();
+  const firstRender = render(<I18nProvider><TitleDetail id="8867" onClose={vi.fn()} onPick={vi.fn()} /></I18nProvider>);
+  await act(async () => {});
+  // Uncheck Season 1 and select Season 6 voiceover without starting a download yet
+  fireEvent.click(screen.getAllByTitle("Toggle season")[0]);
+  fireEvent.click(within(screen.getByLabelText("Season 6 voiceovers")).getByRole("button", { name: "Дубляж · РенТВ", hidden: true }));
+  firstRender.unmount();
+
+  // Reopen the same title: Season 1 must stay unchecked and Season 6 voiceover must stay selected!
+  render(<I18nProvider><TitleDetail id="8867" onClose={vi.fn()} onPick={vi.fn()} /></I18nProvider>);
+  await act(async () => {});
+  expect(screen.queryByLabelText("Season 1 voiceovers")).not.toBeInTheDocument();
+  expect(within(screen.getByLabelText("Season 6 voiceovers")).getByRole("button", { name: "Дубляж · РенТВ", hidden: true }))
+    .toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "Download (1)" })).toBeEnabled();
+
+  // Clicking the per-episode Download button queues that single episode immediately
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Скачать S6E1" }));
+  });
+  expect(mocks.start).toHaveBeenCalledTimes(1);
+  expect(mocks.start.mock.calls[0][0]).toMatchObject({ seasons: "6", episodes: "1", episodeKeys: ["S6E1"] });
+});
+
+it("plays an episode when its row is clicked and keeps the selection untouched", async () => {
+  render(<I18nProvider><TitleDetail id="77890" onClose={vi.fn()} onPick={vi.fn()} /></I18nProvider>);
+  await act(async () => {});
+  const before = screen.getByRole("checkbox", {name: "Select episode S1E3"}).getAttribute("aria-checked");
+  fireEvent.click(screen.getByRole("button", {name: /^3\s*Episode 3/}));
+  expect(screen.getByTestId("player")).toHaveTextContent("S1E3");
+  expect(screen.getByRole("checkbox", {name: "Select episode S1E3"})).toHaveAttribute("aria-checked", before!);
+});
+
+it("selects with the left checkboxes: master toggle, single box and Shift range", async () => {
+  mocks.downloaded.mockResolvedValue({episodes: []});
+  render(<I18nProvider><TitleDetail id="77890" onClose={vi.fn()} onPick={vi.fn()} /></I18nProvider>);
+  await act(async () => {});
+  const box = (n: number) => screen.getByRole("checkbox", {name: `Select episode S1E${n}`});
+  fireEvent.click(screen.getByRole("checkbox", {name: "Deselect all"}));
+  for (let n = 1; n <= 8; n++) expect(box(n)).toHaveAttribute("aria-checked", "false");
+  expect(screen.getByRole("checkbox", {name: "Select all"})).toHaveAttribute("aria-checked", "false");
+  fireEvent.click(box(2));
+  expect(screen.getByRole("checkbox", {name: "Select all"})).toHaveAttribute("aria-checked", "mixed");
+  fireEvent.click(box(5), {shiftKey: true});
+  for (let n = 1; n <= 8; n++) expect(box(n)).toHaveAttribute("aria-checked", String(n >= 2 && n <= 5));
+  expect(screen.queryByTestId("player")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("checkbox", {name: "Select all"}));
+  for (let n = 1; n <= 8; n++) expect(box(n)).toHaveAttribute("aria-checked", "true");
+});
+
+it("Ctrl+click on a row toggles selection instead of playing", async () => {
+  mocks.downloaded.mockResolvedValue({episodes: []});
+  render(<I18nProvider><TitleDetail id="77890" onClose={vi.fn()} onPick={vi.fn()} /></I18nProvider>);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("checkbox", {name: "Deselect all"}));
+  fireEvent.click(screen.getByRole("button", {name: /^4\s*Episode 4/}), {ctrlKey: true});
+  expect(screen.getByRole("checkbox", {name: "Select episode S1E4"})).toHaveAttribute("aria-checked", "true");
+  expect(screen.queryByTestId("player")).not.toBeInTheDocument();
 });

@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
 )
 
 // --- Minimal mock implementations for testing ---

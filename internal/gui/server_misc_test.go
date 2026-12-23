@@ -42,8 +42,8 @@ func TestKPDeviceInfo(t *testing.T) {
 	if di.Title == "" {
 		t.Error("device title should not be empty")
 	}
-	if !strings.HasPrefix(di.Title, "kinopub-gui") {
-		t.Errorf("device title = %q, want kinopub-gui prefix", di.Title)
+	if !strings.HasPrefix(di.Title, "KinoWatch Desktop") {
+		t.Errorf("device title = %q, want KinoWatch Desktop prefix", di.Title)
 	}
 	if !strings.Contains(di.Software, "v9.9.9") {
 		t.Errorf("software = %q, want it to embed the version", di.Software)

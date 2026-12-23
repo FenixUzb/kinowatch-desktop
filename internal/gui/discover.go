@@ -7,8 +7,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
-	"github.com/ZioSHik/kinopub-gui/internal/services/kinopubapi"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/services/kinopubapi"
 )
 
 // ---------------------------------------------------------------------------
@@ -24,13 +26,28 @@ type DiscoverItem struct {
 	OriginalTitle   string   `json:"originalTitle,omitempty"`
 	Year            int      `json:"year"`
 	Poster          string   `json:"poster"`
+	WidePoster      string   `json:"widePoster,omitempty"`
 	Director        string   `json:"director,omitempty"`
 	Rating          float64  `json:"rating"` // kino.watch local rating
 	ImdbRating      float64  `json:"imdbRating"`
 	KinopoiskRating float64  `json:"kinopoiskRating"`
+	ImdbID          string   `json:"imdbId,omitempty"`
+	KinopoiskID     int      `json:"kinopoiskId,omitempty"`
+	Quality         int      `json:"quality,omitempty"`
+	Voice           string   `json:"voice,omitempty"`
+	AgeRating       int      `json:"ageRating,omitempty"`
+	Finished        bool     `json:"finished,omitempty"`
+	InWatchlist     bool     `json:"inWatchlist,omitempty"`
+	Subscribed      bool     `json:"subscribed,omitempty"`
+	TrailerID       string   `json:"trailerId,omitempty"`
+	TrailerURL      string   `json:"trailerUrl,omitempty"`
 	Genres          []string `json:"genres,omitempty"`
+	GenreIDs        []int    `json:"genreIds,omitempty"`
+	CountryIDs      []int    `json:"countryIds,omitempty"`
+	Plot            string   `json:"plot,omitempty"`
 	IsSerial        bool     `json:"isSerial"`
 	Subtitle        string   `json:"subtitle,omitempty"`  // watching progress label
+	NewCount        int      `json:"newCount,omitempty"`  // unread/new episodes count
 	WatchedAt       int64    `json:"watchedAt,omitempty"` // history last_seen (unix), for date grouping
 	Season          int      `json:"season,omitempty"`    // history last-watched season (0 = n/a)
 	Episode         int      `json:"episode,omitempty"`   // history last-watched episode
@@ -74,10 +91,14 @@ type DiscoverAudio struct {
 
 // DiscoverEpisode is a single selectable episode.
 type DiscoverEpisode struct {
-	Season  int    `json:"season"`
-	Episode int    `json:"episode"`
-	Title   string `json:"title"`
-	Watched bool   `json:"watched"`
+	ID          int    `json:"id,omitempty"`
+	Season      int    `json:"season"`
+	Episode     int    `json:"episode"`
+	Title       string `json:"title"`
+	Thumbnail   string `json:"thumbnail,omitempty"`
+	Duration    int    `json:"duration,omitempty"`
+	WatchedTime int    `json:"watchedTime,omitempty"`
+	Watched     bool   `json:"watched"`
 }
 
 // DiscoverSeason groups episodes.
@@ -138,10 +159,32 @@ func titleNames(ns []kinopubapi.NamedID) []string {
 	return out
 }
 
+func titleIDs(ns []kinopubapi.NamedID) []int {
+	out := make([]int, 0, len(ns))
+	for _, n := range ns {
+		if v, err := strconv.Atoi(n.ID.String()); err == nil && v > 0 {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func formatImdbID(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("tt%07d", n)
+}
+
 func toDiscoverItem(it kinopubapi.Item) DiscoverItem {
 	title, original := splitTitle(it.Title)
 	if it.Subname != "" {
 		original = it.Subname
+	}
+	trID, trURL := "", ""
+	if it.Trailer != nil {
+		trID = it.Trailer.ID.String()
+		trURL = it.Trailer.URL
 	}
 	return DiscoverItem{
 		ID:              it.ID.String(),
@@ -150,13 +193,28 @@ func toDiscoverItem(it kinopubapi.Item) DiscoverItem {
 		OriginalTitle:   original,
 		Year:            it.Year,
 		Poster:          it.Posters.Best(),
+		WidePoster:      it.Posters.Wide,
 		Director:        it.Director,
 		Rating:          float64(it.RatingPercent) / 10, // kino.watch liked% → 0–10 score
 		ImdbRating:      it.IMDBRating,
 		KinopoiskRating: it.KinopoiskRate,
+		ImdbID:          formatImdbID(it.IMDB),
+		KinopoiskID:     it.Kinopoisk,
+		Quality:         it.Quality,
+		Voice:           it.Voice,
+		AgeRating:       it.AgeRating,
+		Finished:        it.Finished,
+		InWatchlist:     it.InWatchlist,
+		Subscribed:      it.Subscribed,
+		TrailerID:       trID,
+		TrailerURL:      trURL,
 		Genres:          titleNames(it.Genres),
+		GenreIDs:        titleIDs(it.Genres),
+		CountryIDs:      titleIDs(it.Countries),
+		Plot:            it.Plot,
 		IsSerial:        len(it.Seasons) > 0 || strings.Contains(it.Type, "serial") || strings.Contains(it.Type, "show"),
 		Subtitle:        it.Note,
+		NewCount:        it.New,
 		WatchedAt:       it.WatchedAt,
 		Season:          it.HistSeason,
 		Episode:         it.HistEpisode,
@@ -341,7 +399,17 @@ func collectSeasons(it kinopubapi.Item) ([]DiscoverSeason, int) {
 				if title == "" {
 					title = fmt.Sprintf("Серия %d", ep.Number)
 				}
-				ds.Episodes = append(ds.Episodes, DiscoverEpisode{Season: sea.Number, Episode: ep.Number, Title: title, Watched: ep.Watched > 0})
+				epID, _ := strconv.Atoi(ep.ID.String())
+				ds.Episodes = append(ds.Episodes, DiscoverEpisode{
+					ID:          epID,
+					Season:      sea.Number,
+					Episode:     ep.Number,
+					Title:       title,
+					Thumbnail:   ep.Thumbnail,
+					Duration:    int(ep.Duration),
+					WatchedTime: int(ep.Watching.Time),
+					Watched:     ep.Watched > 0,
+				})
 				count++
 			}
 			seasons = append(seasons, ds)
@@ -354,9 +422,10 @@ func collectSeasons(it kinopubapi.Item) ([]DiscoverSeason, int) {
 }
 
 // collectQualities returns the distinct downloadable quality labels available
-// for an item (e.g. ["2160p","1080p","720p","480p"]), highest first. It samples
-// the first episode/video with files; mixed-codec masters list each quality
-// twice (H.264 + HEVC), so labels are deduped.
+// for an item (e.g. ["2160p","1080p","720p","480p"]), highest first.
+// For multi-season series, newer seasons often have higher quality than season 1
+// (e.g. S1 in 720p, S2 in 4K/2160p), so we sample both the first and last
+// episode with files in EVERY season.
 func collectQualities(it kinopubapi.Item) []string {
 	maxH := map[string]int{}
 	add := func(files []kinopubapi.File) {
@@ -371,21 +440,27 @@ func collectQualities(it kinopubapi.Item) []string {
 	}
 	if len(it.Seasons) > 0 {
 		for _, s := range it.Seasons {
-			for _, e := range s.Episodes {
+			firstIdx := -1
+			lastIdx := -1
+			for idx, e := range s.Episodes {
 				if len(e.Files) > 0 {
-					add(e.Files)
-					break
+					if firstIdx < 0 {
+						firstIdx = idx
+					}
+					lastIdx = idx
 				}
 			}
-			if len(maxH) > 0 {
-				break
+			if firstIdx >= 0 {
+				add(s.Episodes[firstIdx].Files)
+				if lastIdx > firstIdx {
+					add(s.Episodes[lastIdx].Files)
+				}
 			}
 		}
 	} else {
 		for _, v := range it.Videos {
 			if len(v.Files) > 0 {
 				add(v.Files)
-				break
 			}
 		}
 	}
@@ -399,8 +474,30 @@ func collectQualities(it kinopubapi.Item) []string {
 
 func toDiscoverDetail(it kinopubapi.Item) DiscoverDetail {
 	seasons, count := collectSeasons(it)
+	quals := collectQualities(it)
+	base := toDiscoverItem(it)
+	// Keep base.Quality consistent with the actual highest stream/file available
+	// across all seasons (e.g. S2 uploaded in 4K/2160p while legacy metadata says 720).
+	for _, q := range quals {
+		var qh int
+		switch {
+		case strings.Contains(strings.ToLower(q), "2160"), strings.Contains(strings.ToLower(q), "4k"):
+			qh = 2160
+		case strings.Contains(q, "1440"):
+			qh = 1440
+		case strings.Contains(q, "1080"):
+			qh = 1080
+		case strings.Contains(q, "720"):
+			qh = 720
+		case strings.Contains(q, "480"):
+			qh = 480
+		}
+		if qh > base.Quality {
+			base.Quality = qh
+		}
+	}
 	d := DiscoverDetail{
-		DiscoverItem: toDiscoverItem(it),
+		DiscoverItem: base,
 		Plot:         it.Plot,
 		Cast:         it.Cast,
 		Countries:    titleNames(it.Countries),
@@ -409,7 +506,7 @@ func toDiscoverDetail(it kinopubapi.Item) DiscoverDetail {
 		Seasons:      seasons,
 		EpisodeCount: count,
 		ItemURL:      kinopubapi.ItemURL(it.ID.String()),
-		Qualities:    collectQualities(it),
+		Qualities:    quals,
 	}
 	return d
 }
@@ -459,12 +556,14 @@ func (s *Server) handleDiscoverSearch(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "q is required")
 		return
 	}
-	res, err := client.Search(r.Context(), q, queryInt(r, "page", 1))
-	if err != nil {
-		s.kpFail(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, pageOf(res))
+	page := queryInt(r, "page", 1)
+	s.writeCachedJSON(w, fmt.Sprintf("search:%s:%d", strings.ToLower(q), page), 2*time.Minute, func() (any, error) {
+		res, err := client.Search(r.Context(), q, page)
+		if err != nil {
+			return nil, err
+		}
+		return pageOf(res), nil
+	})
 }
 
 func (s *Server) handleDiscoverItems(w http.ResponseWriter, r *http.Request) {
@@ -481,7 +580,7 @@ func (s *Server) handleDiscoverItems(w http.ResponseWriter, r *http.Request) {
 	if q.Get("subtitles") == "1" {
 		conditions = append(conditions, "subtitles>=1")
 	}
-	res, err := client.Items(r.Context(), kinopubapi.ItemsParams{
+	params := kinopubapi.ItemsParams{
 		Type:       q.Get("type"),
 		Sort:       q.Get("sort"),
 		Genre:      q.Get("genre"),
@@ -495,12 +594,14 @@ func (s *Server) handleDiscoverItems(w http.ResponseWriter, r *http.Request) {
 		Conditions: conditions,
 		Page:       queryInt(r, "page", 1),
 		Perpage:    queryInt(r, "perpage", 0),
-	})
-	if err != nil {
-		s.kpFail(w, err)
-		return
 	}
-	writeJSON(w, http.StatusOK, pageOf(res))
+	s.writeCachedJSON(w, "items:"+q.Encode(), 2*time.Minute, func() (any, error) {
+		res, err := client.Items(r.Context(), params)
+		if err != nil {
+			return nil, err
+		}
+		return pageOf(res), nil
+	})
 }
 
 // handleDiscoverTop serves one of kino.watch's own top lists (свежее / горячее /
@@ -528,12 +629,15 @@ func (s *Server) handleDiscoverTop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.ensureUHD(r.Context(), client)
-	res, err := client.Top(r.Context(), kind, typ, queryInt(r, "page", 1), queryInt(r, "perpage", 0))
-	if err != nil {
-		s.kpFail(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, pageOf(res))
+	page := queryInt(r, "page", 1)
+	perpage := queryInt(r, "perpage", 0)
+	s.writeCachedJSON(w, fmt.Sprintf("top:%s:%s:%d:%d", kind, typ, page, perpage), 2*time.Minute, func() (any, error) {
+		res, err := client.Top(r.Context(), kind, typ, page, perpage)
+		if err != nil {
+			return nil, err
+		}
+		return pageOf(res), nil
+	})
 }
 
 func (s *Server) handleDiscoverCollections(w http.ResponseWriter, r *http.Request) {
@@ -541,16 +645,19 @@ func (s *Server) handleDiscoverCollections(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	cols, err := client.Collections(r.Context(), r.URL.Query().Get("sort"), queryInt(r, "page", 1))
-	if err != nil {
-		s.kpFail(w, err)
-		return
-	}
-	out := make([]DiscoverCollection, 0, len(cols))
-	for _, c := range cols {
-		out = append(out, DiscoverCollection{ID: c.ID.String(), Title: c.Title, Poster: c.Posters.Best()})
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+	sortKey := r.URL.Query().Get("sort")
+	page := queryInt(r, "page", 1)
+	s.writeCachedJSON(w, fmt.Sprintf("collections:%s:%d", sortKey, page), 5*time.Minute, func() (any, error) {
+		cols, err := client.Collections(r.Context(), sortKey, page)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]DiscoverCollection, 0, len(cols))
+		for _, c := range cols {
+			out = append(out, DiscoverCollection{ID: c.ID.String(), Title: c.Title, Poster: c.Posters.Best()})
+		}
+		return map[string]any{"items": out}, nil
+	})
 }
 
 func (s *Server) handleDiscoverCountries(w http.ResponseWriter, r *http.Request) {
@@ -558,16 +665,17 @@ func (s *Server) handleDiscoverCountries(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	cs, err := client.Countries(r.Context())
-	if err != nil {
-		s.kpFail(w, err)
-		return
-	}
-	out := make([]NamedRef, 0, len(cs))
-	for _, c := range cs {
-		out = append(out, NamedRef{ID: c.ID.String(), Title: c.Title})
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+	s.writeCachedJSON(w, "countries", time.Hour, func() (any, error) {
+		cs, err := client.Countries(r.Context())
+		if err != nil {
+			return nil, err
+		}
+		out := make([]NamedRef, 0, len(cs))
+		for _, c := range cs {
+			out = append(out, NamedRef{ID: c.ID.String(), Title: c.Title})
+		}
+		return map[string]any{"items": out}, nil
+	})
 }
 
 func (s *Server) handleDiscoverHistory(w http.ResponseWriter, r *http.Request) {
@@ -575,12 +683,14 @@ func (s *Server) handleDiscoverHistory(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	res, err := client.History(r.Context(), queryInt(r, "page", 1))
-	if err != nil {
-		s.kpFail(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, pageOf(res))
+	page := queryInt(r, "page", 1)
+	s.writeCachedJSON(w, fmt.Sprintf("history:%d", page), 45*time.Second, func() (any, error) {
+		res, err := client.History(r.Context(), page)
+		if err != nil {
+			return nil, err
+		}
+		return pageOf(res), nil
+	})
 }
 
 func (s *Server) handleDiscoverWatching(w http.ResponseWriter, r *http.Request) {
@@ -592,12 +702,15 @@ func (s *Server) handleDiscoverWatching(w http.ResponseWriter, r *http.Request) 
 	if typ == "" {
 		typ = "serials"
 	}
-	res, err := client.Watching(r.Context(), typ, r.URL.Query().Get("subscribed") == "1", queryInt(r, "page", 1))
-	if err != nil {
-		s.kpFail(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, pageOf(res))
+	sub := r.URL.Query().Get("subscribed") == "1"
+	page := queryInt(r, "page", 1)
+	s.writeCachedJSON(w, fmt.Sprintf("watching:%s:%v:%d", typ, sub, page), 45*time.Second, func() (any, error) {
+		res, err := client.Watching(r.Context(), typ, sub, page)
+		if err != nil {
+			return nil, err
+		}
+		return pageOf(res), nil
+	})
 }
 
 func (s *Server) handleDiscoverCollection(w http.ResponseWriter, r *http.Request) {
@@ -610,12 +723,14 @@ func (s *Server) handleDiscoverCollection(w http.ResponseWriter, r *http.Request
 		writeErr(w, http.StatusBadRequest, "id is required")
 		return
 	}
-	res, err := client.CollectionItems(r.Context(), id, queryInt(r, "page", 1))
-	if err != nil {
-		s.kpFail(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, pageOf(res))
+	page := queryInt(r, "page", 1)
+	s.writeCachedJSON(w, fmt.Sprintf("collection:%s:%d", id, page), 5*time.Minute, func() (any, error) {
+		res, err := client.CollectionItems(r.Context(), id, page)
+		if err != nil {
+			return nil, err
+		}
+		return pageOf(res), nil
+	})
 }
 
 func (s *Server) handleDiscoverBookmarks(w http.ResponseWriter, r *http.Request) {
@@ -623,16 +738,17 @@ func (s *Server) handleDiscoverBookmarks(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	folders, err := client.Bookmarks(r.Context())
-	if err != nil {
-		s.kpFail(w, err)
-		return
-	}
-	out := make([]DiscoverBookmark, 0, len(folders))
-	for _, f := range folders {
-		out = append(out, DiscoverBookmark{ID: f.ID.String(), Title: f.Title, Count: f.Count})
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+	s.writeCachedJSON(w, "bookmarks:list", 45*time.Second, func() (any, error) {
+		folders, err := client.Bookmarks(r.Context())
+		if err != nil {
+			return nil, err
+		}
+		out := make([]DiscoverBookmark, 0, len(folders))
+		for _, f := range folders {
+			out = append(out, DiscoverBookmark{ID: f.ID.String(), Title: f.Title, Count: f.Count})
+		}
+		return map[string]any{"items": out}, nil
+	})
 }
 
 func (s *Server) handleDiscoverBookmark(w http.ResponseWriter, r *http.Request) {
@@ -645,12 +761,14 @@ func (s *Server) handleDiscoverBookmark(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusBadRequest, "id is required")
 		return
 	}
-	res, err := client.BookmarkItems(r.Context(), id, queryInt(r, "page", 1))
-	if err != nil {
-		s.kpFail(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, pageOf(res))
+	page := queryInt(r, "page", 1)
+	s.writeCachedJSON(w, fmt.Sprintf("bookmarks:folder:%s:%d", id, page), 45*time.Second, func() (any, error) {
+		res, err := client.BookmarkItems(r.Context(), id, page)
+		if err != nil {
+			return nil, err
+		}
+		return pageOf(res), nil
+	})
 }
 
 func (s *Server) handleDiscoverGenres(w http.ResponseWriter, r *http.Request) {
@@ -658,16 +776,18 @@ func (s *Server) handleDiscoverGenres(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	gs, err := client.Genres(r.Context(), r.URL.Query().Get("type"))
-	if err != nil {
-		s.kpFail(w, err)
-		return
-	}
-	out := make([]NamedRef, 0, len(gs))
-	for _, g := range gs {
-		out = append(out, NamedRef{ID: g.ID.String(), Title: g.Title})
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+	typ := r.URL.Query().Get("type")
+	s.writeCachedJSON(w, "genres:"+typ, time.Hour, func() (any, error) {
+		gs, err := client.Genres(r.Context(), typ)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]NamedRef, 0, len(gs))
+		for _, g := range gs {
+			out = append(out, NamedRef{ID: g.ID.String(), Title: g.Title})
+		}
+		return map[string]any{"items": out}, nil
+	})
 }
 
 func (s *Server) handleDiscoverItem(w http.ResponseWriter, r *http.Request) {
@@ -675,17 +795,21 @@ func (s *Server) handleDiscoverItem(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Ensure 4K/HEVC is enabled on the device before fetching item details so
+	// card quality badges match the streams actually available in the player.
+	s.ensureUHD(r.Context(), client)
 	id := strings.TrimSpace(r.URL.Query().Get("id"))
 	if id == "" {
 		writeErr(w, http.StatusBadRequest, "id is required")
 		return
 	}
-	item, err := client.Item(r.Context(), id)
-	if err != nil {
-		s.kpFail(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, toDiscoverDetail(item))
+	s.writeCachedJSON(w, "item:"+id, 5*time.Minute, func() (any, error) {
+		item, err := client.Item(r.Context(), id)
+		if err != nil {
+			return nil, err
+		}
+		return toDiscoverDetail(item), nil
+	})
 }
 
 // ensureUHD enables 4K/HEVC for this device once (best-effort) so item
@@ -732,12 +856,38 @@ func (s *Server) handleDiscoverStream(w http.ResponseWriter, r *http.Request) {
 
 	manifest := ""
 	title := item.Title
+	var matchedSubtitles []map[string]string
+	buildSubs := func(src []domain.SubtitleSource) []map[string]string {
+		if len(src) == 0 {
+			return nil
+		}
+		out := make([]map[string]string, 0, len(src))
+		for _, sub := range src {
+			if strings.TrimSpace(sub.URL) == "" || !hlsTargetAllowed(sub.URL) {
+				continue
+			}
+			label := strings.TrimSpace(sub.Name)
+			if label == "" {
+				label = strings.TrimSpace(sub.Language)
+			}
+			if label == "" {
+				label = "Subtitles"
+			}
+			out = append(out, map[string]string{
+				"lang":  strings.TrimSpace(sub.Language),
+				"label": label,
+				"url":   s.proxiedSubtitleURL(sub.URL),
+			})
+		}
+		return out
+	}
 	for _, ep := range pl.Episodes {
 		if ep.Season == season && ep.Episode == episode {
 			manifest = ep.ManifestURL
 			if ep.EpisodeTitle != "" {
 				title = ep.EpisodeTitle
 			}
+			matchedSubtitles = buildSubs(ep.Subtitles)
 			break
 		}
 	}
@@ -745,19 +895,40 @@ func (s *Server) handleDiscoverStream(w http.ResponseWriter, r *http.Request) {
 	// first playable episode.
 	if manifest == "" && len(pl.Episodes) > 0 {
 		manifest = pl.Episodes[0].ManifestURL
+		matchedSubtitles = buildSubs(pl.Episodes[0].Subtitles)
 	}
 	if manifest == "" {
 		writeErr(w, http.StatusNotFound, "no playable stream for this item")
 		return
 	}
 	resumeTime, duration := watchProgress(item, season, episode)
-	writeJSON(w, http.StatusOK, map[string]any{
+	mediaID := 0
+	if len(item.Seasons) > 0 {
+		for _, sea := range item.Seasons {
+			if sea.Number == season {
+				for _, ep := range sea.Episodes {
+					if ep.Number == episode {
+						mediaID, _ = strconv.Atoi(ep.ID.String())
+					}
+				}
+			}
+		}
+	} else if len(item.Videos) > 0 {
+		mediaID, _ = strconv.Atoi(item.Videos[0].ID.String())
+	}
+	resp := map[string]any{
 		"manifestUrl": manifest,
 		"playUrl":     s.proxiedHLSURL(manifest),
 		"title":       title,
 		"resumeTime":  resumeTime, // seconds; 0 when there's nothing to resume
 		"duration":    duration,   // seconds; 0 when unknown
-	})
+		"imdbId":      formatImdbID(item.IMDB),
+		"mediaId":     mediaID,
+	}
+	if len(matchedSubtitles) > 0 {
+		resp["subtitles"] = matchedSubtitles
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // watchProgress returns the saved resume position and duration (both seconds)
@@ -832,6 +1003,9 @@ func (s *Server) handleDiscoverMarkTime(w http.ResponseWriter, r *http.Request) 
 		s.kpFail(w, err)
 		return
 	}
+	s.apiCache.invalidatePrefix("history:")
+	s.apiCache.invalidatePrefix("watching:")
+	s.apiCache.invalidatePrefix("item:" + body.ID)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -845,10 +1019,105 @@ func (s *Server) handleDiscoverSimilar(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "id is required")
 		return
 	}
-	items, err := client.Similar(r.Context(), id)
+	s.writeCachedJSON(w, "similar:"+id, 10*time.Minute, func() (any, error) {
+		items, err := client.Similar(r.Context(), id)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"items": toDiscoverItems(items)}, nil
+	})
+}
+
+func (s *Server) handleDiscoverItemBookmarks(w http.ResponseWriter, r *http.Request) {
+	client, ok := s.kpClientOrErr(w)
+	if !ok {
+		return
+	}
+	id := strings.TrimSpace(r.URL.Query().Get("id"))
+	if id == "" {
+		writeErr(w, http.StatusBadRequest, "id is required")
+		return
+	}
+	folders, err := client.Bookmarks(r.Context())
 	if err != nil {
 		s.kpFail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": toDiscoverItems(items)})
+	member, err := client.ItemBookmarkFolders(r.Context(), id)
+	if err != nil {
+		s.kpFail(w, err)
+		return
+	}
+	all := make([]DiscoverBookmark, 0, len(folders))
+	for _, f := range folders {
+		all = append(all, DiscoverBookmark{ID: f.ID.String(), Title: f.Title, Count: f.Count})
+	}
+	memberIDs := make([]string, 0, len(member))
+	for _, f := range member {
+		if fid := f.ID.String(); fid != "" {
+			memberIDs = append(memberIDs, fid)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"folders":   all,
+		"memberIds": memberIDs,
+	})
+}
+
+func (s *Server) handleDiscoverToggleBookmark(w http.ResponseWriter, r *http.Request) {
+	client, ok := s.kpClientOrErr(w)
+	if !ok {
+		return
+	}
+	var body struct {
+		ID       string `json:"id"`
+		FolderID string `json:"folderId"`
+	}
+	if err := decodeJSON(w, r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid body")
+		return
+	}
+	body.ID = strings.TrimSpace(body.ID)
+	body.FolderID = strings.TrimSpace(body.FolderID)
+	if body.ID == "" || body.FolderID == "" {
+		writeErr(w, http.StatusBadRequest, "id and folderId are required")
+		return
+	}
+	exists, err := client.ToggleBookmarkItem(r.Context(), body.ID, body.FolderID)
+	if err != nil {
+		s.kpFail(w, err)
+		return
+	}
+	s.apiCache.invalidatePrefix("bookmarks:")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "exists": exists})
+}
+
+func (s *Server) handleDiscoverToggleWatched(w http.ResponseWriter, r *http.Request) {
+	client, ok := s.kpClientOrErr(w)
+	if !ok {
+		return
+	}
+	var body struct {
+		ID      string `json:"id"`
+		Season  int    `json:"season"`
+		Episode int    `json:"episode"`
+	}
+	if err := decodeJSON(w, r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid body")
+		return
+	}
+	body.ID = strings.TrimSpace(body.ID)
+	if body.ID == "" {
+		writeErr(w, http.StatusBadRequest, "id is required")
+		return
+	}
+	watched, err := client.ToggleWatched(r.Context(), body.ID, body.Season, body.Episode)
+	if err != nil {
+		s.kpFail(w, err)
+		return
+	}
+	s.apiCache.invalidatePrefix("item:" + body.ID)
+	s.apiCache.invalidatePrefix("watching:")
+	s.apiCache.invalidatePrefix("history:")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "watched": watched})
 }

@@ -8,7 +8,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
 )
 
 // The Download page sends Seasons/Episodes as text expressions, never explicit

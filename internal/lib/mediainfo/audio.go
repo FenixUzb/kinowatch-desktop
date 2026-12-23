@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/procutil"
 )
 
 type fingerprint struct {
@@ -54,8 +56,10 @@ func AudioNames(ctx context.Context, path string) []string {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, probe, "-v", "error", "-protocol_whitelist", "file,pipe",
-		"-select_streams", "a", "-show_entries", "stream=index,codec_name,channels:stream_tags=title,language", "-of", "json", absolute).Output()
+	cmd := exec.CommandContext(ctx, probe, "-v", "error", "-protocol_whitelist", "file,pipe",
+		"-select_streams", "a", "-show_entries", "stream=index,codec_name,channels:stream_tags=title,language", "-of", "json", absolute)
+	procutil.HideWindow(cmd)
+	output, err := cmd.Output()
 	if err != nil {
 		return nil
 	}

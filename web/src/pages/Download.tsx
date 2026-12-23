@@ -218,7 +218,7 @@ export function DownloadPage({ onSignIn }: { onSignIn: () => void }) {
         </p>
       </header>
 
-      <div className="card flex items-start gap-3 border-gold-500/20 bg-gold-500/[0.06] p-4 text-sm text-gold-200">
+      <div className="card flex items-start gap-3 border-gold-500/20 bg-gold-500/6 p-4 text-sm text-gold-200">
         <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
         <span>
           {t("kino.watch is often unavailable without a VPN. If requests hang or time out, enable a VPN or set a proxy below.")}
@@ -226,7 +226,7 @@ export function DownloadPage({ onSignIn }: { onSignIn: () => void }) {
       </div>
 
       {!kpauth.loggedIn && (
-        <div className="card flex flex-wrap items-center gap-3 border-white/[0.08] p-4 text-sm text-slate-300">
+        <div className="card flex flex-wrap items-center gap-3 border-white/8 p-4 text-sm text-slate-300">
           <KeyRound className="h-4 w-4 shrink-0 text-gold-400" />
           <span className="min-w-0 flex-1">
             {t("Sign in to kino.watch (Profile) to resolve and download titles.")}
@@ -289,7 +289,7 @@ export function DownloadPage({ onSignIn }: { onSignIn: () => void }) {
         </button>
 
         {advanced && (
-          <div className="animate-fade-in space-y-4 border-t border-white/[0.05] pt-4">
+          <div className="animate-fade-in space-y-4 border-t border-white/5 pt-4">
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label={t("Container")}>
                 <select className="input" value={form.container} onChange={(e) => set("container", e.target.value)}>
@@ -312,7 +312,7 @@ export function DownloadPage({ onSignIn }: { onSignIn: () => void }) {
           </div>
         )}
 
-        <div className="flex flex-wrap items-center gap-3 border-t border-white/[0.05] pt-4">
+        <div className="flex flex-wrap items-center gap-3 border-t border-white/5 pt-4">
           <button
             className="btn-primary"
             onClick={start}
@@ -325,7 +325,7 @@ export function DownloadPage({ onSignIn }: { onSignIn: () => void }) {
             <span className="text-xs text-ember-400">{t("ffmpeg not detected — required to download")}</span>
           )}
         </div>
-        {!ffmpeg.ffmpegFound && <InstallFFmpeg className="border-t border-white/[0.05] pt-4" />}
+        {!ffmpeg.ffmpegFound && <InstallFFmpeg className="border-t border-white/5 pt-4" />}
         {!preview && <p className="text-xs text-slate-400">{t("Preview to choose episodes and season voiceovers.")}</p>}
       </div>
 

@@ -272,6 +272,10 @@ const RU: Record<string, string> = {
   "Only this": "Только эту",
   "Start download ({n})": "Скачать ({n})",
   "Toggle season": "Выбрать сезон",
+  "Select episode {key}": "Выбрать серию {key}",
+  "Play {key}": "Смотреть {key}",
+  "Click an episode to play it · tick the box to pick it for batch download (Shift — a range, Ctrl+click on a row — toggle)":
+    "Клик по серии — смотреть · галочка слева — выбрать для пакетной загрузки (Shift — диапазон, Ctrl+клик по строке — выбрать)",
   "Install ffmpeg": "Установить ffmpeg",
   "Installing ffmpeg…": "Установка ffmpeg…",
   "ffmpeg installed.": "ffmpeg установлен.",
@@ -295,8 +299,9 @@ const RU: Record<string, string> = {
   "Delete": "Удалить",
   "Delete failed": "Не удалось удалить",
   "Deleted “{title}”": "Удалено «{title}»",
-  "Delete “{title}” and all its files from disk? This cannot be undone.":
-    "Удалить «{title}» и все его файлы с диска? Это нельзя отменить.",
+  "Delete “{title}” and everything the app downloaded for it? Your own files in the folder stay. This cannot be undone.":
+    "Удалить «{title}» и всё, что для него скачало приложение? Ваши файлы в этой папке останутся. Это нельзя отменить.",
+  "Files that are not from the app were kept: {n}": "Оставлено файлов, скачанных не приложением: {n}",
   "Delete this episode from disk": "Удалить эту серию с диска",
   "Deleted {label}": "Удалено {label}",
   "Delete episode {label} from disk? This frees its space and cannot be undone.":
@@ -485,6 +490,7 @@ const RU: Record<string, string> = {
     "Готовые топы kino.watch. Чтобы фильтровать по жанру, рейтингу и году, откройте Каталог.",
   "Sign in to kino.watch to see what's new": "Войдите в kino.watch, чтобы смотреть новинки",
   "This chart is empty right now": "В этом топе сейчас пусто",
+  "Your content filters hide everything here": "Всё в этом топе скрыто вашими фильтрами",
   "IMDb rating": "Рейтинг IMDb",
   Year: "Год",
   "Release year": "Год выхода",
@@ -550,6 +556,165 @@ const RU: Record<string, string> = {
   "{n} files": "{n} файлов",
   "Not enough disk space. Free space in the download folder, then retry.":
     "Недостаточно места на диске. Освободите место в папке загрузки и повторите попытку.",
+
+  // Work folder & Doctor work folder
+  "Work folder (optional)": "Рабочая папка (необязательно)",
+  "Empty = next to the final file": "Пусто — рядом с итоговым файлом",
+  "Intermediate files (.ts, .tmp, segments) live here while a download runs; finished files move atomically into the output folder. Keeps media servers and TVs from scanning partial downloads.":
+    "Промежуточные файлы (.ts, .tmp, сегменты) пишутся сюда во время загрузки; готовый файл переносится атомарно в папку загрузки. Медиасервер и телевизор не увидят недокачанные файлы.",
+  "Clear work folder": "Очистить рабочую папку",
+  "Delete orphan temp files and empty the work folder":
+    "Удалить осиротевшие temp-файлы и очистить рабочую папку",
+  "Work folder skipped — a download is using it.":
+    "Рабочая папка пропущена — её использует активная загрузка.",
+  "Work folder cleaned: {n} item(s), {size} freed":
+    "Рабочая папка очищена: удалено {n}, освобождено {size}",
+  "Work folder holds {n} leftover item(s), {size}. Enable “Clean .tmp” to remove them.":
+    "В рабочей папке осталось объектов: {n} ({size}). Включите «Очистить .tmp», чтобы удалить их.",
+  "Work folder is empty.": "Рабочая папка пуста.",
+
+  // Series follow / watcher
+  Follow: "Следить",
+  Following: "Отслеживается",
+  "Following ({n})": "Отслеживаемые ({n})",
+  "Check now": "Проверить",
+  "Pause checks": "Приостановить проверки",
+  "Resume checks": "Возобновить проверки",
+  "Stop following": "Перестать следить",
+  "all seasons": "все сезоны",
+  checked: "проверено",
+  "not checked yet": "ещё не проверялось",
+  "Checking for new episodes…": "Проверяю новые серии…",
+  "{n} new episodes queued": "новых серий в очереди: {n}",
+  "No new episodes yet": "Новых серий пока нет",
+  "No longer following {title}": "Больше не слежу за «{title}»",
+  "Following — {n} episodes queued": "Слежу — серий в очереди: {n}",
+  "Following — new episodes will be downloaded automatically":
+    "Слежу — новые серии будут скачиваться автоматически",
+  "New episodes are downloaded automatically with the settings each series was followed with.":
+    "Новые серии скачиваются автоматически с теми настройками, с которыми вы включили слежение.",
+  "Stop downloading new episodes of this series automatically":
+    "Перестать автоматически скачивать новые серии этого сериала",
+  "Download new episodes of the selected seasons as they appear on kino.watch":
+    "Автоматически скачивать новые серии выбранных сезонов по мере выхода на kino.watch",
+  "Check followed series every (min)": "Проверять отслеживаемые сериалы каждые (мин)",
+  "How often kino.watch is asked whether a followed series has new episodes. 15 minutes to 24 hours.":
+    "Как часто проверять выход новых серий у отслеживаемых сериалов (от 15 минут до 24 часов).",
+
+  // Theme
+  Theme: "Тема",
+  Appearance: "Оформление",
+  "Follows system theme or stays pinned across devices.":
+    "Следует системной теме или фиксируется вручную.",
+  "Follow the system": "Как в системе",
+  Day: "День",
+  Night: "Ночь",
+
+  // SSD protection, clean naming, notifications, autostart, phone Wi-Fi control, disk space
+  "Free space: {free} of {total}": "Свободно на диске: {free} из {total}",
+  "low disk space": "мало свободного места",
+  "Free: {free}": "Свободно: {free}",
+  "SSD protection & file naming": "Защита SSD и именование файлов",
+  "RAM buffer while downloading": "RAM-буфер при скачивании",
+  "Downloads segments in RAM so each episode writes to disk only once instead of 3 times. Spills to disk automatically once the limit is reached. Online playback already stays in RAM.":
+    "Скачивает сегменты в оперативную память, поэтому каждая серия пишется на SSD всего 1 раз вместо 3. Когда лимит заканчивается, остальное автоматически идёт на диск. Онлайн-просмотр уже работает только через ОЗУ.",
+  "RAM buffer limit (MB)": "Лимит RAM-буфера (МБ)",
+  "256–16384 MB for all downloads together. 2048 MB (2 GB) is enough for 1080p episodes; increase for 4K movies.":
+    "От 256 до 16384 МБ на все загрузки вместе. 2048 МБ (2 ГБ) хватает для серий в 1080p; увеличьте для 4K-фильмов.",
+  "TV-friendly file naming": "Удобное именование файлов для ТВ",
+  "Saves clean folders and names for TVs & DLNA: “Title (Year) [1080p].mkv” and “Season 01/S01E01 - Episode [1080p].mkv” without internal IDs.":
+    "Чистые папки и имена для телевизора и DLNA: «Название (Год) [1080p].mkv» и «Season 01/S01E01 - Название [1080p].mkv» без служебных [kp-ID].",
+  "Save external subtitles (.srt)": "Сохранять внешние субтитры (.srt)",
+  "Exports downloaded subtitles as standalone .srt files next to the video so Smart TVs can pick them up automatically.":
+    "Дополнительно сохраняет субтитры отдельным файлом .srt рядом с видео, чтобы телевизор мог подхватить их автоматически.",
+  "Notifications & autostart": "Уведомления и автозапуск",
+  "Desktop notifications": "Уведомления Windows",
+  "Show a native notification when a download finishes or a followed series gets new episodes.":
+    "Показывать системное уведомление при завершении загрузки и при выходе новых серий отслеживаемых сериалов.",
+  "Start with Windows": "Запускать вместе с Windows",
+  "Launch quietly in the system tray at sign-in so followed series are checked automatically.":
+    "Тихо запускаться в системном трее при входе в систему, чтобы отслеживаемые сериалы проверялись автоматически.",
+  "Phone control (Wi-Fi)": "Управление с телефона (Wi-Fi)",
+  "Allow access from phone on local Wi-Fi": "Разрешить доступ с телефона по Wi-Fi",
+  "Open this interface from your phone or tablet on the same Wi-Fi to browse catalog, queue downloads to this PC, or watch on mobile.":
+    "Откройте этот интерфейс с телефона или планшета в той же Wi-Fi сети: ищите фильмы, ставьте скачивание прямо на ПК или смотрите на телефоне.",
+  "Open on your phone": "Откройте на телефоне",
+  Copy: "Копировать",
+  "Address copied": "Адрес скопирован",
+  "Could not copy address": "Не удалось скопировать адрес",
+  "Other addresses:": "Другие адреса:",
+  "Connect your phone to the same Wi-Fi network as this PC.":
+    "Подключите телефон к тому же домашнему Wi-Fi, что и этот компьютер.",
+  "Point your phone's camera at the QR code (or type the address in the browser).":
+    "Наведите камеру телефона на QR-код (или введите адрес вручную в браузере).",
+  "Browse and tap Download — files will save straight to your PC folder.":
+    "Выбирайте фильмы и жмите «Скачать» — файлы сохранятся прямо в папку на ПК.",
+  "Tip: if Windows Firewall asks for permission, allow Private networks. Only devices on your home Wi-Fi can connect.":
+    "Совет: если Брандмауэр Windows запросит разрешение, разрешите доступ для частных сетей. Подключиться смогут только устройства из вашей домашней сети.",
+  "No local Wi-Fi network address detected.": "Локальный Wi-Fi адрес не обнаружен.",
+  "Starting local Wi-Fi access…": "Запуск доступа по Wi-Fi…",
+
+  // Player enhancements (intro skip, subtitles, speed, PiP, next episode, shortcuts, local file)
+  Intro: "Опенинг",
+  "Skip intro (+85s)": "Пропустить опенинг (+85с)",
+  "Playback speed": "Скорость воспроизведения",
+  "No subtitles": "Субтитров нет",
+  Off: "Выкл",
+  "Subtitle size": "Размер субтитров",
+  Small: "Мелкий",
+  Medium: "Обычный",
+  Large: "Крупный",
+  "Picture-in-Picture": "Картинка в картинке",
+  "Next episode in {n}s": "Следующая серия через {n}с",
+  "Watch now": "Смотреть сейчас",
+  "Keyboard shortcuts": "Горячие клавиши",
+  "Play / Pause": "Воспроизведение / Пауза",
+  "Hold Space / Mouse": "Удержание Пробел / ЛКМ",
+  "Temporary 2× speed": "Временная скорость 2×",
+  "Seek ±15s": "Перемотка ±15с",
+  "Jump to 0%–90%": "Переход на 0%–90%",
+  "Wheel / ↑ ↓": "Колёсико / ↑ ↓",
+  "Volume ±5%": "Громкость ±5%",
+  "Playback speed · reset 1×": "Скорость · сброс на 1×",
+  "Toggle subtitles": "Вкл/выкл субтитры",
+  "Double click": "Двойной клик",
+  "Show this help": "Показать эту подсказку",
+  "Play from disk": "С диска",
+  "Open downloaded file from disk": "Открыть скачанный файл с диска",
+  "Or open downloaded file from disk": "Или открыть скачанный файл с диска",
+  "Opened local file": "Открыт файл с диска",
+
+  // QoL pack: intro duration, episode drawer, volume boost, quick search, bookmarks & watched toggle, anime preset
+  "Skip intro (+{n}s)": "Пропустить опенинг (+{n}с)",
+  "Right-click to change": "ПКМ — изменить длину",
+  "Intro skip duration": "Длина пропуска опенинга",
+  "Episodes list": "Список серий",
+  "Volume boost (up to 200%)": "Усиление звука (до 200%)",
+  "Volume boost: up to 200%": "Усиление звука: до 200%",
+  "Volume boost: off": "Усиление звука: выкл",
+  "Quick search": "Быстрый поиск",
+  "Quick search films, series, anime…": "Быстрый поиск фильмов, сериалов, аниме…",
+  "Sign in to kino.watch to search": "Войдите в kino.watch для поиска",
+  "Type at least 2 characters — use ↑↓ and Enter to open.":
+    "Введите хотя бы 2 символа — стрелки ↑↓ и Enter открывают карточку.",
+  "Search failed": "Ошибка поиска",
+  Bookmark: "В закладки",
+  "Bookmarked ({n})": "В закладках ({n})",
+  "Bookmark folders": "Папки закладок",
+  "No bookmark folders yet.": "Папок закладок пока нет.",
+  "Failed to load bookmarks": "Не удалось загрузить закладки",
+  "Failed to update bookmark": "Не удалось обновить закладку",
+  "Added to “{folder}”": "Добавлено в «{folder}»",
+  "Removed from “{folder}”": "Удалено из «{folder}»",
+  "Mark as watched": "Отметить просмотренной",
+  "Mark as unwatched": "Снять отметку просмотра",
+  "Mark season watched": "Отметить весь сезон просмотренным",
+  "Mark season unwatched": "Снять отметку со всего сезона",
+  "Marked as watched": "Отмечено как просмотрено",
+  "Marked as unwatched": "Отметка просмотра снята",
+  "Failed to update watch status": "Не удалось обновить статус просмотра",
+  "Anime only": "Только аниме",
+  "Quick preset: show only Anime": "Быстрый пресет: показать только аниме",
 };
 
 interface I18nValue {

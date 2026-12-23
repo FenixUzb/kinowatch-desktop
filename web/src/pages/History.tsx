@@ -30,6 +30,7 @@ export function HistoryPage({
   const load = useCallback((p: number) => api.discoverHistory(p), []);
   const feed = usePaged<DiscoverItem>({
     enabled: loggedIn,
+    cacheKey: "history",
     sourceKey: "history",
     load,
     onAppendError: (m) => toast(m || t("Catalog request failed"), "error"),
