@@ -149,6 +149,28 @@ export function dismiss(parent: Route) {
   else replaceRoute(parent);
 }
 
+// parentOf is the view one level up from a route: the page under an open card,
+// the list above an open collection or folder, otherwise the home page. null
+// means there is nowhere to go up from.
+export function parentOf(r: Route): Route | null {
+  if (r.itemId) return { page: r.page, collectionId: r.collectionId, bookmarkId: r.bookmarkId };
+  if (r.collectionId || r.bookmarkId) return { page: renderedPage(r) };
+  return r.page === "home" ? null : { page: "home" };
+}
+
+// goBack is the "Back" button: the previous view when we got here from inside
+// the app, the parent view after a reload or a direct link.
+export function goBack() {
+  const parent = parentOf(readRoute());
+  if (depth() > 0) {
+    abortPendingRequests();
+    window.history.back();
+  } else if (parent) {
+    abortPendingRequests();
+    replaceRoute(parent);
+  }
+}
+
 // useRoute subscribes a component to the current Route, re-rendering on back/
 // forward, manual hash edits, and our own push/replace.
 export function useRoute(): Route {

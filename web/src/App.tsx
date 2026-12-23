@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import clsx from "clsx";
 import {
+  ChevronLeft,
   ArrowUpCircle,
   Bookmark,
   ChevronRight,
@@ -32,7 +33,7 @@ import {
 } from "lucide-react";
 import { useApp } from "./store";
 import { api, type KPStatus, type KPUser, type RAMStats } from "./api";
-import { type Page, legacyPage, pushRoute, useRoute } from "./router";
+import { type Page, legacyPage, pushRoute, useRoute, goBack, parentOf } from "./router";
 import { useI18n } from "./i18n";
 import { ALL_HOME_TABS, usePrefs, type HomeTabKey } from "./lib/prefs";
 import { bytes } from "./lib/format";
@@ -292,8 +293,8 @@ export default function App() {
           />
           {!compact && (
             <div className="min-w-0">
-              <div className="truncate text-sm font-bold text-pure">KinoWatch Desktop</div>
-              <div className="truncate text-[10.5px] text-slate-400">Каталог · плеер · загрузки</div>
+              <div className="truncate text-[15px] font-bold leading-tight text-pure">KinoWatch</div>
+              <div className="truncate text-[10px] font-medium uppercase tracking-wider text-gold-300/80">Desktop</div>
             </div>
           )}
         </button>
@@ -629,10 +630,27 @@ export default function App() {
             </div>
           </button>
 
+          {parentOf(route) && (
+            <button
+              type="button"
+              onClick={goBack}
+              title="Назад (Alt+←)"
+              aria-label="Назад"
+              className="flex h-9 min-w-9 shrink-0 items-center justify-center gap-1 rounded-full border border-white/10 bg-white/6 px-2 text-[13px] font-medium text-slate-200 transition hover:bg-white/[0.14] hover:text-pure"
+            >
+              <ChevronLeft className="h-4 w-4" />
+              <span className="hidden min-[1800px]:inline">Назад</span>
+            </button>
+          )}
+
           {/* Tabs */}
           <nav
             className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto px-1 py-1"
             style={{ scrollbarWidth: "none" }}
+            // A mouse wheel only scrolls vertically; move the tab strip with it.
+            onWheel={(e) => {
+              e.currentTarget.scrollLeft += e.deltaY;
+            }}
           >
             {visibleHeaderTabs.map((tab) => {
               const active = isTabActive(tab.key);
@@ -644,13 +662,13 @@ export default function App() {
                   type="button"
                   onClick={() => activateHeaderTab(tab.key)}
                   className={clsx(
-                    "relative inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[13px] font-medium transition-all",
+                    "relative inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[13px] font-medium transition-all lg:max-[1439px]:px-2.5",
                     active
                       ? "kw-pill-active"
                       : "border-transparent bg-white/4 text-slate-300 hover:border-white/[0.14] hover:bg-white/10 hover:text-pure",
                   )}
                 >
-                  <tab.icon className="h-4 w-4 shrink-0" />
+                  <tab.icon className="h-4 w-4 shrink-0 lg:max-[1799px]:hidden" />
                   <span>{tab.label}</span>
                   {showBadgeDot && (
                     <span className="h-2 w-2 rounded-full bg-ember-500 shadow-[0_0_8px_rgba(244,63,94,0.8)]" />
@@ -674,8 +692,8 @@ export default function App() {
               className="flex h-9 items-center gap-2 rounded-full border border-white/12 bg-white/6 px-3 text-xs text-slate-300 transition hover:border-gold-400/50 hover:bg-white/12 hover:text-pure"
             >
               <Search className="h-4 w-4 text-gold-300" />
-              <span className="hidden lg:inline">Поиск</span>
-              <kbd className="hidden rounded-sm border border-white/15 bg-black/30 px-1.5 py-0.5 font-mono text-[10px] text-slate-400 xl:inline">
+              <span className="hidden min-[1800px]:inline">Поиск</span>
+              <kbd className="hidden rounded-sm border border-white/15 bg-black/30 px-1.5 py-0.5 font-mono text-[10px] text-slate-400 min-[1800px]:inline">
                 Ctrl+K
               </kbd>
             </button>
@@ -692,7 +710,7 @@ export default function App() {
               )}
             >
               <LayoutGrid className="h-4 w-4" />
-              <span className="hidden xl:inline">Фильтры</span>
+              <span className="hidden min-[1800px]:inline">Фильтры</span>
             </button>
 
             <span aria-hidden className="mx-0.5 hidden h-5 w-px bg-white/10 sm:block" />

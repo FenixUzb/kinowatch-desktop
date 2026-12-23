@@ -381,13 +381,13 @@ export function InterfaceSettings() {
           <Moon className="h-5 w-5 text-gold-400" />
           <div>
             <h2 className="text-base font-semibold text-slate-100">Плеер</h2>
-            <p className="text-xs text-slate-400">DSP-стабилизация громкости (ночной режим), пропуск заставок по 4 базам и статистика</p>
+            <p className="text-xs text-slate-400">Ровная громкость (ночной режим), пропуск заставок по 4 базам и статистика</p>
           </div>
         </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
-            <p className="label">Стабилизация громкости (LevelerDsp)</p>
+            <p className="label">Выравнивание громкости</p>
             <div className="flex gap-1.5">
               {(
                 [
@@ -409,7 +409,7 @@ export function InterfaceSettings() {
           </div>
 
           <div>
-            <p className="label">Оверлей статистики (OSD)</p>
+            <p className="label">Статистика на экране</p>
             <div className="flex gap-1.5">
               {(
                 [

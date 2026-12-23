@@ -1,18 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  parseHash,
-  buildHash,
-  readRoute,
-  pushRoute,
-  replaceRoute,
-  dismiss,
-  rememberCollectionTitle,
-  collectionTitle,
-  rememberBookmarkTitle,
-  bookmarkTitle,
-  PAGES,
-  type Route,
-} from "./router";
+import { afterEach, beforeEach, describe, expect, it, vi, test } from "vitest";
+import { parseHash, buildHash, readRoute, pushRoute, replaceRoute, dismiss, rememberCollectionTitle, collectionTitle, rememberBookmarkTitle, bookmarkTitle, PAGES, type Route, parentOf } from "./router";
 
 describe("parseHash", () => {
   it("bare legacy hash resolves to the matching page", () => {
@@ -288,3 +275,10 @@ describe("remembered breadcrumb titles", () => {
 // pushRoute/replaceRoute tests above (which dispatch PopStateEvent). A full
 // hook subscription test would need @testing-library/react renderHook; skipped
 // here as the underlying readRoute + event plumbing are already covered.
+
+test("parentOf goes one level up and stops at home", () => {
+  expect(parentOf({ page: "home" })).toBeNull();
+  expect(parentOf({ page: "profile" })).toEqual({ page: "home" });
+  expect(parentOf({ page: "discover", itemId: "5" })).toEqual({ page: "discover" });
+  expect(parentOf({ page: "collections", collectionId: "7" })).toEqual({ page: "collections" });
+});
