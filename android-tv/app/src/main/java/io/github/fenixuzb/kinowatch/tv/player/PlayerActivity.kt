@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import io.github.fenixuzb.kinowatch.tv.KinoWatchTvApp
 import io.github.fenixuzb.kinowatch.tv.data.DiscoverEpisode
+import io.github.fenixuzb.kinowatch.tv.data.episodeToContinue
 import io.github.fenixuzb.kinowatch.tv.data.SkipSegment
 import io.github.fenixuzb.kinowatch.tv.data.StreamInfo
 import io.github.fenixuzb.kinowatch.tv.ui.theme.KinoWatchTvTheme
@@ -192,8 +193,23 @@ class PlayerActivity : ComponentActivity() {
         startTelemetryLoop()
         if (directUrl.isNotBlank()) {
             playUrl(directUrl, subtitles = emptyList(), resumeSec = 0)
-        } else {
+        } else if (episodes.isNotEmpty()) {
             loadEpisode(curSeason, curEpisode)
+        } else {
+            loadQuickStart()
+        }
+    }
+
+    // "Continue watching" and the home hero start a title without opening its
+    // card, so a series arrives with no episode list and often no episode.
+    private fun loadQuickStart() {
+        lifecycleScope.launch {
+            val all = runCatching { app.api.discoverItem(itemId) }.getOrNull()
+                ?.seasons?.flatMap { it.episodes }.orEmpty()
+            episodes = all
+            hudState.update { it.copy(episodes = all) }
+            val pick = if (curEpisode > 0) null else episodeToContinue(all)
+            loadEpisode(pick?.season ?: curSeason, pick?.episode ?: curEpisode)
         }
     }
 
@@ -280,7 +296,7 @@ class PlayerActivity : ComponentActivity() {
                 if (directUrl.isBlank() && cdnRetries < 2) {
                     cdnRetries++
                     val posSec = (exoPlayer.currentPosition / 1000L).toInt()
-                    showCenterOsd("Обновление потока CDN…")
+                    showCenterOsd("Переподключаем видео…")
                     loadEpisode(curSeason, curEpisode, overrideResumeSec = posSec)
                 } else {
                     hudState.update {
@@ -500,8 +516,8 @@ class PlayerActivity : ComponentActivity() {
                 val line1 = listOf(res, "$vCodec$hdrTag".trim(), bitrate, fps).filter { it.isNotBlank() }.joinToString(" · ")
                 val aInfo = formatAudioShort(af)
                 val lvlLbl = when (app.prefs.settings.value.audioLeveler) {
-                    "light" -> " · DSP Слабая"
-                    "strong" -> " · DSP Сильная"
+                    "light" -> " · Ровный звук: слабо"
+                    "strong" -> " · Ровный звук: сильно"
                     else -> ""
                 }
                 val line2 = buildString {
@@ -716,7 +732,7 @@ class PlayerActivity : ComponentActivity() {
             "strong" -> "Сильная (+9 дБ)"
             else -> "Выкл"
         }
-        showCenterOsd("Ночной режим (DSP): $lbl")
+        showCenterOsd("Ночной режим: $lbl")
     }
 
     private fun cycleStatsMode() {

@@ -465,7 +465,7 @@ fun SettingsScreen(
         // AFR (Auto Frame Rate)
         item {
             SettingsCard(
-                title = "Auto Frame Rate (AFR) для 4K ТВ",
+                title = "Частота экрана под видео",
                 subtitle = "Автоматически подстраивает частоту ТВ (23.976 / 24 / 25 / 50 / 60 Гц) под видео",
                 action = {
                     TvActionButton(
@@ -485,7 +485,7 @@ fun SettingsScreen(
                 else -> "Выключена"
             }
             SettingsCard(
-                title = "Ночной режим звука (стабилизация громкости DSP)",
+                title = "Ночной режим: ровная громкость",
                 subtitle = "Выравнивает тихие диалоги и громкие взрывы для просмотра вечером",
                 action = {
                     TvActionButton(
@@ -507,7 +507,7 @@ fun SettingsScreen(
         // 4-DB Skip Intro Auto
         item {
             SettingsCard(
-                title = "Автопропуск заставок (4 базы SkipDB)",
+                title = "Автопропуск заставок",
                 subtitle = "Автоматически перематывать интро сериалов вместо показа кнопки «Пропустить»",
                 action = {
                     TvActionButton(
@@ -527,8 +527,8 @@ fun SettingsScreen(
                 else -> "С панелью"
             }
             SettingsCard(
-                title = "Статистика потока (4K / HEVC / битрейт / FPS)",
-                subtitle = "Отображение телеметрии потока в правом верхнем углу плеера",
+                title = "Статистика на экране",
+                subtitle = "Разрешение, кодек и скорость в правом верхнем углу плеера",
                 action = {
                     TvActionButton(
                         text = lbl,
@@ -607,7 +607,7 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column {
-                            Text("CDN-сервер kino.watch (4K: ${if (dev.support4k) "ВКЛ" else "ВЫКЛ"} · HDR: ${if (dev.supportHdr) "ВКЛ" else "ВЫКЛ"})", color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                            Text("Сервер видео (4K: ${if (dev.support4k) "ВКЛ" else "ВЫКЛ"} · HDR: ${if (dev.supportHdr) "ВКЛ" else "ВЫКЛ"})", color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
                             Text("Выберите ближайший сервер для стабильного 4K-потока без буферизации", color = KwColors.TextSecondary, fontSize = 12.5.sp)
                         }
                         TvActionButton(
@@ -661,7 +661,7 @@ fun SettingsScreen(
             val usedMb = ram?.let { (it.imgUsedBytes + it.apiUsedBytes) / (1024.0 * 1024.0) } ?: 0.0
             val maxMb = ram?.let { (it.imgMaxBytes + it.apiMaxBytes) / (1024.0 * 1024.0) } ?: 60.0
             SettingsCard(
-                title = "RAM-кэш локального Go-ядра",
+                title = "Кэш в памяти",
                 subtitle = String.format(
                     Locale.US,
                     "Занято %.1f / %.0f МБ · Зеркало: %s · Версия %s",
