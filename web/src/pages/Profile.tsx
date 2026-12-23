@@ -3,6 +3,8 @@ import { CalendarClock, Loader2, User as UserIcon, WifiOff } from "lucide-react"
 import { useApp } from "../store";
 import { useI18n } from "../i18n";
 import { KinopubLogin } from "../components/KinopubLogin";
+import { Avatar } from "../components/Avatar";
+import { usePrefs } from "../lib/prefs";
 
 // ProfilePage is where the sidebar account card leads: the kino.watch account and
 // its subscription, plus sign-in/sign-out. App preferences live on their own
@@ -36,6 +38,7 @@ function AccountCard({
   error: boolean;
 }) {
   const { t } = useI18n();
+  const [prefs] = usePrefs();
 
   if (!user) {
     return (
@@ -72,7 +75,9 @@ function AccountCard({
     <div className="card space-y-4 p-5">
       <div className="flex items-center gap-3.5">
         <div className={clsx("grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-full bg-ink-800 ring-2", ring)}>
-          {user.avatar ? (
+          {prefs.avatar ? (
+            <Avatar id={prefs.avatar} className="h-full w-full" />
+          ) : user.avatar ? (
             <img src={user.avatar} alt="" className="h-full w-full object-cover" />
           ) : (
             <UserIcon className="h-5 w-5 text-slate-300" />
