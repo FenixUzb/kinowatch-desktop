@@ -112,9 +112,9 @@ func NewServer(version string, static fs.FS) *Server {
 		updater:  newUpdateChecker(version),
 		tools:    &toolInstaller{},
 		hlsKey:   randomKey(32),
-		hlsSem:   make(chan struct{}, 6),
-		imgCache: newRAMCache(256 << 20),
-		apiCache: newRAMCache(64 << 20),
+		hlsSem:   make(chan struct{}, budget("KINOWATCH_HLS_CONCURRENCY", 6, 4)),
+		imgCache: newRAMCache(int64(budget("KINOWATCH_IMG_CACHE_MB", 256, 48)) << 20),
+		apiCache: newRAMCache(int64(budget("KINOWATCH_API_CACHE_MB", 64, 12)) << 20),
 	}
 	// Teach the scheduler how to launch a job: resolve the single shared API
 	// client (nil when not signed in → run() fails the job with a clear message)

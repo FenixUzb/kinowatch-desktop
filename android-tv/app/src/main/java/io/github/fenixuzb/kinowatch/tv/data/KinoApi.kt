@@ -1,0 +1,400 @@
+package io.github.fenixuzb.kinowatch.tv.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+
+class KinoApi(
+    private val http: OkHttpClient,
+    private val baseUrlProvider: () -> String,
+) {
+    private val jsonMedia = "application/json; charset=utf-8".toMediaType()
+
+    fun baseUrl(): String = baseUrlProvider()
+
+    fun imgUrl(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        if (raw.startsWith("http://127.0.0.1")) return raw
+        return "${baseUrl()}/api/img?u=${enc(raw)}"
+    }
+
+    fun absoluteProxyUrl(pathOrUrl: String): String {
+        if (pathOrUrl.startsWith("http://") || pathOrUrl.startsWith("https://")) return pathOrUrl
+        return "${baseUrl()}$pathOrUrl"
+    }
+
+    private fun enc(v: String): String = URLEncoder.encode(v, "UTF-8")
+
+    private suspend fun getJson(path: String): JSONObject = withContext(Dispatchers.IO) {
+        val req = Request.Builder().url("${baseUrl()}$path").get().build()
+        http.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                val msg = runCatching { JSONObject(body).optString("error") }.getOrNull()
+                throw IllegalStateException(if (!msg.isNullOrBlank()) msg else "HTTP ${resp.code}")
+            }
+            if (body.isBlank()) JSONObject() else JSONObject(body)
+        }
+    }
+
+    private suspend fun postJson(path: String, payload: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
+        val rb = (payload?.toString() ?: "{}").toRequestBody(jsonMedia)
+        val req = Request.Builder().url("${baseUrl()}$path").post(rb).build()
+        http.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                val msg = runCatching { JSONObject(body).optString("error") }.getOrNull()
+                throw IllegalStateException(if (!msg.isNullOrBlank()) msg else "HTTP ${resp.code}")
+            }
+            if (body.isBlank()) JSONObject() else JSONObject(body)
+        }
+    }
+
+    suspend fun kpStatus(): KpStatus = parseKpStatus(getJson("/api/kp/status"))
+    suspend fun kpLogin(): KpStatus = parseKpStatus(postJson("/api/kp/login"))
+    suspend fun kpLogout(): KpStatus = parseKpStatus(postJson("/api/kp/logout"))
+
+    suspend fun kpUser(): KpUser {
+        val o = getJson("/api/kp/user")
+        return KpUser(
+            username = o.optString("username"),
+            avatar = o.optString("avatar"),
+            subscriptionActive = o.optBoolean("subscriptionActive", false),
+            subscriptionDays = o.optInt("subscriptionDays", 0),
+        )
+    }
+
+    suspend fun discoverTop(kind: String, type: String = "", page: Int = 1): List<DiscoverItem> {
+        val q = StringBuilder("/api/discover/top?kind=${enc(kind)}&page=$page")
+        if (type.isNotBlank()) q.append("&type=${enc(type)}")
+        return parseItems(getJson(q.toString()).optJSONArray("items"))
+    }
+
+    suspend fun discoverItems(
+        type: String = "",
+        sort: String = "",
+        genre: String = "",
+        kpFrom: Double? = null,
+        imdbFrom: Double? = null,
+        page: Int = 1,
+    ): List<DiscoverItem> {
+        val q = StringBuilder("/api/discover/items?page=$page")
+        if (type.isNotBlank()) q.append("&type=${enc(type)}")
+        if (sort.isNotBlank()) q.append("&sort=${enc(sort)}")
+        if (genre.isNotBlank()) q.append("&genre=${enc(genre)}")
+        if (kpFrom != null) q.append("&kpFrom=$kpFrom")
+        if (imdbFrom != null) q.append("&imdbFrom=$imdbFrom")
+        return parseItems(getJson(q.toString()).optJSONArray("items"))
+    }
+
+    suspend fun discoverSearch(query: String, page: Int = 1): List<DiscoverItem> {
+        val o = getJson("/api/discover/search?q=${enc(query)}&page=$page")
+        return parseItems(o.optJSONArray("items"))
+    }
+
+    suspend fun discoverWatching(subscribed: Boolean = true, type: String = "serials", page: Int = 1): List<DiscoverItem> {
+        val sub = if (subscribed) 1 else 0
+        return parseItems(getJson("/api/discover/watching?type=${enc(type)}&subscribed=$sub&page=$page").optJSONArray("items"))
+    }
+
+    suspend fun discoverHistory(page: Int = 1): List<DiscoverItem> {
+        return parseItems(getJson("/api/discover/history?page=$page").optJSONArray("items"))
+    }
+
+    suspend fun discoverCollections(page: Int = 1): List<DiscoverCollection> {
+        val arr = getJson("/api/discover/collections?page=$page").optJSONArray("items") ?: return emptyList()
+        return List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            DiscoverCollection(
+                id = o.optString("id"),
+                title = o.optString("title"),
+                poster = o.optString("poster"),
+            )
+        }
+    }
+
+    suspend fun discoverCollectionItems(id: String, page: Int = 1): List<DiscoverItem> {
+        return parseItems(getJson("/api/discover/collection?id=${enc(id)}&page=$page").optJSONArray("items"))
+    }
+
+    suspend fun discoverBookmarks(): List<DiscoverBookmark> {
+        val arr = getJson("/api/discover/bookmarks").optJSONArray("items") ?: return emptyList()
+        return List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            DiscoverBookmark(
+                id = o.optString("id"),
+                title = o.optString("title"),
+                count = o.optInt("count", 0),
+            )
+        }
+    }
+
+    suspend fun discoverBookmarkItems(id: String, page: Int = 1): List<DiscoverItem> {
+        return parseItems(getJson("/api/discover/bookmark?id=${enc(id)}&page=$page").optJSONArray("items"))
+    }
+
+    suspend fun itemBookmarks(id: String): Pair<List<DiscoverBookmark>, Set<String>> {
+        val o = getJson("/api/discover/item-bookmarks?id=${enc(id)}")
+        val fArr = o.optJSONArray("folders")
+        val folders = if (fArr != null) {
+            List(fArr.length()) { i ->
+                val f = fArr.getJSONObject(i)
+                DiscoverBookmark(f.optString("id"), f.optString("title"), f.optInt("count", 0))
+            }
+        } else emptyList()
+        val mArr = o.optJSONArray("memberIds")
+        val members = buildSet {
+            if (mArr != null) {
+                for (i in 0 until mArr.length()) add(mArr.optString(i))
+            }
+        }
+        return folders to members
+    }
+
+    suspend fun toggleBookmark(id: String, folderId: String): Boolean {
+        val body = JSONObject().put("id", id).put("folderId", folderId)
+        return postJson("/api/discover/bookmarks/toggle", body).optBoolean("exists", false)
+    }
+
+    suspend fun toggleWatchlist(id: String): Boolean {
+        val body = JSONObject().put("id", id)
+        return postJson("/api/discover/watchlist/toggle", body).optBoolean("watching", false)
+    }
+
+    suspend fun voteItem(id: String, like: Int): Boolean {
+        val body = JSONObject().put("id", id).put("like", like)
+        return postJson("/api/discover/vote", body).optBoolean("voted", false)
+    }
+
+    suspend fun discoverItem(id: String): DiscoverDetail {
+        val o = getJson("/api/discover/item?id=${enc(id)}")
+        val base = parseItem(o)
+        val seasonsArr = o.optJSONArray("seasons")
+        val seasons = if (seasonsArr != null) {
+            List(seasonsArr.length()) { i ->
+                val so = seasonsArr.getJSONObject(i)
+                val epsArr = so.optJSONArray("episodes")
+                val eps = if (epsArr != null) {
+                    List(epsArr.length()) { j ->
+                        val eo = epsArr.getJSONObject(j)
+                        DiscoverEpisode(
+                            id = eo.optInt("id", 0),
+                            season = eo.optInt("season", so.optInt("number", 1)),
+                            episode = eo.optInt("episode", j + 1),
+                            title = eo.optString("title"),
+                            thumbnail = eo.optString("thumbnail"),
+                            duration = eo.optInt("duration", 0),
+                            watchedTime = eo.optInt("watchedTime", 0),
+                            watched = eo.optBoolean("watched", false),
+                        )
+                    }
+                } else emptyList()
+                DiscoverSeason(number = so.optInt("number", i + 1), episodes = eps)
+            }
+        } else emptyList()
+
+        val qualities = parseStringList(o.optJSONArray("qualities"))
+        val countries = parseStringList(o.optJSONArray("countries"))
+        val audiosArr = o.optJSONArray("audios")
+        val audios = if (audiosArr != null) {
+            List(audiosArr.length()) { i -> audiosArr.getJSONObject(i).optString("label") }.filter { it.isNotBlank() }
+        } else emptyList()
+
+        return DiscoverDetail(
+            item = base,
+            director = o.optString("director"),
+            cast = o.optString("cast"),
+            countries = countries,
+            durationMin = o.optInt("durationMin", 0),
+            seasons = seasons,
+            qualities = qualities,
+            audios = audios,
+        )
+    }
+
+    suspend fun discoverSimilar(id: String): List<DiscoverItem> {
+        return parseItems(getJson("/api/discover/similar?id=${enc(id)}").optJSONArray("items"))
+    }
+
+    suspend fun discoverTV(): List<TvChannel> {
+        val arr = getJson("/api/discover/tv").optJSONArray("items") ?: return emptyList()
+        return List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            TvChannel(
+                id = o.optString("id"),
+                name = o.optString("name"),
+                current = o.optString("current"),
+                logo = o.optString("logo"),
+                playUrl = o.optString("playUrl"),
+            )
+        }
+    }
+
+    suspend fun stream(id: String, season: Int = 0, episode: Int = 0): StreamInfo {
+        val q = StringBuilder("/api/discover/stream?id=${enc(id)}")
+        if (season > 0) q.append("&season=$season")
+        if (episode > 0) q.append("&episode=$episode")
+        val o = getJson(q.toString())
+        val subsArr = o.optJSONArray("subtitles")
+        val subs = if (subsArr != null) {
+            List(subsArr.length()) { i ->
+                val so = subsArr.getJSONObject(i)
+                StreamSubtitle(
+                    lang = so.optString("lang"),
+                    label = so.optString("label"),
+                    url = absoluteProxyUrl(so.optString("url")),
+                )
+            }
+        } else emptyList()
+
+        return StreamInfo(
+            playUrl = absoluteProxyUrl(o.optString("playUrl")),
+            title = o.optString("title"),
+            resumeTime = o.optInt("resumeTime", 0),
+            duration = o.optInt("duration", 0),
+            imdbId = o.optString("imdbId"),
+            mediaId = o.optInt("mediaId", 0),
+            subtitles = subs,
+        )
+    }
+
+    suspend fun markTime(id: String, timeSec: Int, season: Int = 0, episode: Int = 0) {
+        val body = JSONObject()
+            .put("id", id)
+            .put("time", timeSec.coerceAtLeast(0))
+            .put("season", season)
+            .put("episode", episode)
+        runCatching { postJson("/api/discover/marktime", body) }
+    }
+
+    suspend fun clearItemHistory(id: String) {
+        runCatching { postJson("/api/discover/history/clear", JSONObject().put("id", id)) }
+    }
+
+    suspend fun skipSegments(
+        imdb: String?,
+        season: Int,
+        episode: Int,
+        durationSec: Int,
+        mediaId: Int,
+    ): SkipSegmentsResponse {
+        val q = StringBuilder("/api/skip/segments?season=$season&episode=$episode")
+        if (!imdb.isNullOrBlank()) q.append("&imdb=${enc(imdb)}")
+        if (durationSec > 0) q.append("&duration=$durationSec")
+        if (mediaId > 0) q.append("&mediaId=$mediaId")
+        val o = getJson(q.toString())
+        fun parseSeg(obj: JSONObject?): SkipSegment? {
+            if (obj == null) return null
+            val s = obj.optDouble("start", -1.0)
+            val e = obj.optDouble("end", -1.0)
+            if (s < 0 || e <= s) return null
+            return SkipSegment(s, e, obj.optString("source"))
+        }
+        return SkipSegmentsResponse(
+            intro = parseSeg(o.optJSONObject("intro")),
+            credits = parseSeg(o.optJSONObject("credits")),
+        )
+    }
+
+    suspend fun deviceInfo(): DeviceInfo {
+        val o = getJson("/api/device/info")
+        val locArr = o.optJSONArray("locations")
+        val locs = if (locArr != null) {
+            List(locArr.length()) { i ->
+                val l = locArr.getJSONObject(i)
+                DeviceLocation(
+                    id = l.optString("id"),
+                    label = l.optString("label"),
+                    location = l.optString("location"),
+                    selected = l.optBoolean("selected", false),
+                )
+            }
+        } else emptyList()
+        return DeviceInfo(
+            deviceId = o.optString("deviceId"),
+            title = o.optString("title"),
+            support4k = o.optBoolean("support4k", false),
+            supportHevc = o.optBoolean("supportHevc", false),
+            supportHdr = o.optBoolean("supportHdr", false),
+            locations = locs,
+        )
+    }
+
+    suspend fun setDeviceServer(locationId: String): Boolean {
+        return postJson("/api/device/server", JSONObject().put("locationId", locationId)).optBoolean("ok", false)
+    }
+
+    suspend fun speedtestProbe(loc: String): SpeedtestProbe {
+        val o = getJson("/api/speedtest/probe?loc=${enc(loc)}")
+        return SpeedtestProbe(
+            loc = o.optString("loc", loc),
+            ok = o.optBoolean("ok", false),
+            mbps = o.optDouble("mbps", 0.0),
+            ttfbMs = o.optLong("ttfbMs", 0L),
+            error = o.optString("error"),
+        )
+    }
+
+    suspend fun ramStats(): RamStats {
+        val o = getJson("/api/discover/ramstats")
+        return RamStats(
+            imgUsedBytes = o.optLong("imgUsedBytes", 0L),
+            imgMaxBytes = o.optLong("imgMaxBytes", 0L),
+            apiUsedBytes = o.optLong("apiUsedBytes", 0L),
+            apiMaxBytes = o.optLong("apiMaxBytes", 0L),
+            activeMirror = o.optString("activeMirror", "kino.watch"),
+        )
+    }
+
+    suspend fun clearRamCache() {
+        runCatching { postJson("/api/discover/ramcache/clear") }
+    }
+
+    private fun parseKpStatus(o: JSONObject) = KpStatus(
+        loggedIn = o.optBoolean("loggedIn", false),
+        pending = o.optBoolean("pending", false),
+        userCode = o.optString("userCode"),
+        verificationUri = o.optString("verificationUri"),
+        expiresAt = o.optLong("expiresAt", 0L),
+        error = o.optString("error"),
+    )
+
+    private fun parseItems(arr: JSONArray?): List<DiscoverItem> {
+        if (arr == null) return emptyList()
+        return List(arr.length()) { i -> parseItem(arr.getJSONObject(i)) }
+    }
+
+    private fun parseItem(o: JSONObject): DiscoverItem = DiscoverItem(
+        id = o.optString("id"),
+        type = o.optString("type"),
+        title = o.optString("title"),
+        originalTitle = o.optString("originalTitle"),
+        year = o.optInt("year", 0),
+        poster = o.optString("poster"),
+        widePoster = o.optString("widePoster"),
+        rating = o.optDouble("rating", 0.0),
+        imdbRating = o.optDouble("imdbRating", 0.0),
+        kinopoiskRating = o.optDouble("kinopoiskRating", 0.0),
+        quality = o.optInt("quality", 0),
+        voice = o.optString("voice"),
+        plot = o.optString("plot"),
+        genres = parseStringList(o.optJSONArray("genres")),
+        isSerial = o.optBoolean("isSerial", false),
+        subtitle = o.optString("subtitle"),
+        newCount = o.optInt("newCount", 0),
+        season = o.optInt("season", 0),
+        episode = o.optInt("episode", 0),
+        inWatchlist = o.optBoolean("inWatchlist", false),
+    )
+
+    private fun parseStringList(arr: JSONArray?): List<String> {
+        if (arr == null) return emptyList()
+        return List(arr.length()) { i -> arr.optString(i) }.filter { it.isNotBlank() }
+    }
+}
