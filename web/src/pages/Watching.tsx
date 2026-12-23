@@ -41,6 +41,7 @@ export function WatchingPage({
   );
   const feed = usePaged<DiscoverItem>({
     enabled: loggedIn,
+    cacheKey: "watching",
     sourceKey: tab,
     load,
     onAppendError: (m) => toast(m || t("Catalog request failed"), "error"),
@@ -116,7 +117,7 @@ function TabChip({ active, onClick, children }: { active: boolean; onClick: () =
   return (
     <button
       onClick={onClick}
-      className={`rounded-lg px-3 py-1.5 text-sm transition ${active ? "bg-gold-500/[0.14] text-gold-200" : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200"}`}
+      className={`rounded-lg px-3 py-1.5 text-sm transition ${active ? "bg-gold-500/[0.14] text-gold-200" : "text-slate-400 hover:bg-white/5 hover:text-slate-200"}`}
     >
       {children}
     </button>

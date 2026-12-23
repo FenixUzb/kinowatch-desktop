@@ -7,7 +7,7 @@ package httpx
 import (
 	"net/http"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
 )
 
 // authTransport wraps a base RoundTripper and injects authentication headers

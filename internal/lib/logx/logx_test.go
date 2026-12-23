@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
 )
 
 // fixedClock returns a Clock that always returns the same time.

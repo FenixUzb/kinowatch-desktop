@@ -44,10 +44,10 @@ func TestParseVersion(t *testing.T) {
 }
 
 func TestAssetNameMatchesReleaseConvention(t *testing.T) {
-	// The release workflow names GUI assets "kinopub-gui-<os>-<arch>[.exe]".
+	// The release workflow names GUI assets "kinowatch-desktop-<os>-<arch>[.exe]".
 	got := assetName()
-	if len(got) < len("kinopub-gui-") || got[:len("kinopub-gui-")] != "kinopub-gui-" {
-		t.Errorf("assetName() = %q, want kinopub-gui-* prefix", got)
+	if len(got) < len("kinowatch-desktop-") || got[:len("kinowatch-desktop-")] != "kinowatch-desktop-" {
+		t.Errorf("assetName() = %q, want kinowatch-desktop-* prefix", got)
 	}
 }
 

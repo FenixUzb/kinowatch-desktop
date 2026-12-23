@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
 )
 
 var itemIDRe = regexp.MustCompile(`/item/view/(\d+)`)
@@ -74,6 +74,7 @@ func BuildPagePlaylist(item Item) (*domain.PagePlaylist, error) {
 	pl := &domain.PagePlaylist{
 		ItemID: id,
 		Title:  item.Title,
+		Year:   item.Year,
 		Poster: item.Posters.Best(),
 		Type:   item.Type,
 		Genres: genreTitles(item.Genres),

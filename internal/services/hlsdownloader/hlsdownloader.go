@@ -15,8 +15,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
-	"github.com/ZioSHik/kinopub-gui/internal/lib/httpx"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/fsutil"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/httpx"
 )
 
 const (
@@ -40,6 +41,8 @@ type Downloader struct {
 	logger         domain.Logger
 	concurrency    int
 	proxyURL       *url.URL
+	ramBufferLimit int64
+	streamSegments bool
 
 	mu        sync.RWMutex
 	audioPref domain.AudioPreference
@@ -97,6 +100,27 @@ func WithLimiter(l *Limiter) Option {
 func WithProxy(proxyURL *url.URL) Option {
 	return func(d *Downloader) {
 		d.proxyURL = proxyURL
+	}
+}
+
+// WithRamBuffer keeps downloaded HLS segments in memory (up to limitBytes for
+// everything downloading at the moment) and feeds ffmpeg over a local loopback
+// HTTP stream so only the final muxed container is written to disk. Exceeding
+// limitBytes, pausing or failing moves the segments to disk.
+func WithRamBuffer(limitBytes int64) Option {
+	return func(d *Downloader) {
+		if limitBytes > 0 {
+			d.ramBufferLimit = limitBytes
+		}
+	}
+}
+
+// WithSegmentStreaming feeds MPEG-TS segments downloaded to disk to ffmpeg as one
+// stream over loopback instead of first copying them into an intermediate
+// video.ts / audio.ts file, cutting disk writes by a third.
+func WithSegmentStreaming(enabled bool) Option {
+	return func(d *Downloader) {
+		d.streamSegments = enabled
 	}
 }
 
@@ -341,10 +365,13 @@ func (d *Downloader) downloadSelected(ctx context.Context, manifestURL string, q
 		domain.F("preference", string(quality)),
 	)
 
-	// 3. Create temp directory.
+	// 3. Temp directory path (created lazily when disk is actually used, so a
+	// pure RAM-buffered episode touches the disk zero times before muxing).
 	tmpDir := outPath + ".hls-tmp"
-	if err := os.MkdirAll(tmpDir, 0755); err != nil {
-		return nil, fmt.Errorf("create temp dir: %w", err)
+	if d.ramBufferLimit <= 0 {
+		if err := os.MkdirAll(tmpDir, 0755); err != nil {
+			return nil, fmt.Errorf("create temp dir: %w", err)
+		}
 	}
 
 	// 4. Fetch video media playlist.
@@ -396,17 +423,43 @@ func (d *Downloader) downloadSelected(ctx context.Context, manifestURL string, q
 		videoPlaylist.Segments = nil
 		videoPlaylist.InitURI = ""
 	}
-	if !audioOnly {
-		if err := prepareTrackCache(filepath.Join(tmpDir, "video"), videoPlaylist); err != nil {
-			return nil, err
+	// Check if disk resume state already exists for this episode. If partial
+	// segments are on disk, keep using disk so resume works seamlessly.
+	hasDiskCache := func(dir string) bool {
+		_, err := os.Stat(filepath.Join(dir, ".playlist"))
+		return err == nil
+	}
+	useRam := d.ramBufferLimit > 0 && !hasDiskCache(filepath.Join(tmpDir, "video"))
+	if useRam {
+		for ai := range audioJobs {
+			if hasDiskCache(filepath.Join(tmpDir, fmt.Sprintf("audio_%d", ai))) {
+				useRam = false
+				break
+			}
 		}
 	}
-	for ai, aj := range audioJobs {
-		if len(aj.playlist.Segments) == 0 {
-			return nil, fmt.Errorf("audio playlist %q has no segments", aj.rendition.Name)
+	if !useRam {
+		if err := os.MkdirAll(tmpDir, 0755); err != nil {
+			return nil, fmt.Errorf("create temp dir: %w", err)
 		}
-		if err := prepareTrackCache(filepath.Join(tmpDir, fmt.Sprintf("audio_%d", ai)), aj.playlist); err != nil {
-			return nil, err
+		if !audioOnly {
+			if err := prepareTrackCache(filepath.Join(tmpDir, "video"), videoPlaylist); err != nil {
+				return nil, err
+			}
+		}
+		for ai, aj := range audioJobs {
+			if len(aj.playlist.Segments) == 0 {
+				return nil, fmt.Errorf("audio playlist %q has no segments", aj.rendition.Name)
+			}
+			if err := prepareTrackCache(filepath.Join(tmpDir, fmt.Sprintf("audio_%d", ai)), aj.playlist); err != nil {
+				return nil, err
+			}
+		}
+	} else {
+		for _, aj := range audioJobs {
+			if len(aj.playlist.Segments) == 0 {
+				return nil, fmt.Errorf("audio playlist %q has no segments", aj.rendition.Name)
+			}
 		}
 	}
 
@@ -524,11 +577,94 @@ func (d *Downloader) downloadSelected(ctx context.Context, manifestURL string, q
 	// returns its HTTP slot before waiting, leaving it available to playback.
 	workers := make(chan struct{}, hardSegmentConcurrency)
 
-	// downloadTrack fetches every segment of a single track into segDir (with
-	// resume + bounded concurrency), then concatenates them into outPath.
-	downloadTrack := func(ctx context.Context, trackIdx int, initURI string, segments []Segment, segDir, outPath string) error {
-		if err := os.MkdirAll(segDir, 0755); err != nil {
-			return fmt.Errorf("create segment dir: %w", err)
+	var budget *ramBudget
+	if useRam {
+		budget = sharedRamBudget(d.ramBufferLimit)
+	}
+
+	// Tracks left in RAM when their goroutine returned — finished or cut short.
+	var (
+		heldMu    sync.Mutex
+		held      []*heldTrack
+		heldBytes int64
+	)
+	hold := func(t *heldTrack, n int64) {
+		heldMu.Lock()
+		held = append(held, t)
+		heldBytes += n
+		heldMu.Unlock()
+	}
+	// releaseHeld gives the buffered memory back; safe to call more than once.
+	releaseHeld := func() {
+		heldMu.Lock()
+		held = nil
+		budget.release(heldBytes)
+		heldBytes = 0
+		heldMu.Unlock()
+	}
+	// saveHeld moves buffered segments to disk, so a pause or an error costs no
+	// more than it does when downloading to disk in the first place.
+	saveHeld := func() {
+		heldMu.Lock()
+		defer heldMu.Unlock()
+		if heldBytes == 0 {
+			return
+		}
+		dir := filepath.Dir(tmpDir)
+		if du, err := fsutil.DiskSpace(dir); err == nil && int64(du.FreeBytes) < heldBytes+256<<20 {
+			d.logger.Warn("not enough disk space to keep buffered segments",
+				domain.F("episode", epLabel), domain.F("size", formatHLSBytes(heldBytes)))
+			return
+		}
+		for _, t := range held {
+			if err := t.save(); err != nil {
+				d.logger.Warn("could not keep buffered segments",
+					domain.F("episode", epLabel), domain.F("error", err.Error()))
+				return
+			}
+		}
+	}
+
+	// downloadTrack fetches every segment of a single track. When budget != nil,
+	// segments stay in RAM until the budget is exceeded (at which point the track
+	// transparently spills to disk). MPEG-TS segments on disk are streamed to
+	// ffmpeg in place when streamSegments is set.
+	downloadTrack := func(ctx context.Context, trackIdx int, pl *MediaPlaylist, segDir, outPath string) (string, *mediaTrack, error) {
+		initURI := pl.InitURI
+		segments := pl.Segments
+
+		var (
+			trackMu  sync.Mutex
+			spilled  = budget == nil
+			memSegs  [][]byte
+			memBytes int64
+		)
+		if !spilled {
+			memSegs = make([][]byte, len(segments))
+		} else {
+			if err := os.MkdirAll(segDir, 0755); err != nil {
+				return "", nil, fmt.Errorf("create segment dir: %w", err)
+			}
+		}
+
+		// spillLocked flushes all buffered RAM segments of this track onto disk.
+		// Caller must hold trackMu.
+		spillLocked := func() error {
+			if spilled {
+				return nil
+			}
+			if err := (&heldTrack{dir: segDir, playlist: pl, segments: memSegs}).save(); err != nil {
+				return err
+			}
+			memSegs = nil
+			budget.release(memBytes)
+			memBytes = 0
+			spilled = true
+			d.logger.Info("RAM buffer limit reached — spilling track to work folder",
+				domain.F("episode", epLabel),
+				domain.F("track", trackIdx),
+			)
+			return nil
 		}
 
 		gctx, cancel := context.WithCancel(ctx)
@@ -549,19 +685,20 @@ func (d *Downloader) downloadSelected(ctx context.Context, manifestURL string, q
 		}
 
 	launch:
-		for _, seg := range segments {
+		for segPos, seg := range segments {
 			if gctx.Err() != nil {
 				break
 			}
 			segPath := filepath.Join(segDir, fmt.Sprintf("seg_%05d.ts", seg.Index))
 
-			// Resume: skip already-downloaded segments SILENTLY — they were counted
-			// by the pre-scan baseline before the workers started. Re-reporting them
-			// here would stream multi-GB byte deltas through the live progress path
-			// in under a second, which the UI's speed/ETA estimator reads as a
-			// gigabytes-per-second download.
-			if info, statErr := os.Stat(segPath); statErr == nil && info.Size() > 0 {
-				continue
+			trackMu.Lock()
+			isSpilled := spilled
+			trackMu.Unlock()
+
+			if isSpilled {
+				if info, statErr := os.Stat(segPath); statErr == nil && info.Size() > 0 {
+					continue
+				}
 			}
 
 			select {
@@ -571,9 +708,42 @@ func (d *Downloader) downloadSelected(ctx context.Context, manifestURL string, q
 			}
 
 			wg.Add(1)
-			go func(seg Segment, segPath string) {
+			go func(segPos int, seg Segment, segPath string) {
 				defer wg.Done()
 				defer func() { <-workers }()
+
+				trackMu.Lock()
+				inMem := !spilled
+				trackMu.Unlock()
+
+				if inMem {
+					data, err := d.downloadSegmentBytes(gctx, seg, lim)
+					if err != nil {
+						setErr(fmt.Errorf("segment %d failed: %w", seg.Index, err))
+						return
+					}
+					n := int64(len(data))
+					trackMu.Lock()
+					if !spilled && budget.tryReserve(n) {
+						memSegs[segPos] = data
+						memBytes += n
+						trackMu.Unlock()
+						updateTrack(trackIdx, n)
+						return
+					}
+					if spillErr := spillLocked(); spillErr != nil {
+						trackMu.Unlock()
+						setErr(fmt.Errorf("spill segment %d: %w", seg.Index, spillErr))
+						return
+					}
+					trackMu.Unlock()
+					if err := writeSegmentFile(segPath, data); err != nil {
+						setErr(fmt.Errorf("write spilled segment %d: %w", seg.Index, err))
+						return
+					}
+					updateTrack(trackIdx, n)
+					return
+				}
 
 				n, err := d.downloadSegment(gctx, seg, segPath, lim)
 				if err != nil {
@@ -582,32 +752,81 @@ func (d *Downloader) downloadSelected(ctx context.Context, manifestURL string, q
 					return
 				}
 				updateTrack(trackIdx, n)
-			}(seg, segPath)
+			}(segPos, seg, segPath)
 		}
 
 		wg.Wait()
 
-		if firstErr != nil {
-			return firstErr
-		}
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if firstErr != nil || ctx.Err() != nil {
+			if !spilled {
+				hold(&heldTrack{dir: segDir, playlist: pl, segments: memSegs}, memBytes)
+			}
+			if firstErr != nil {
+				return "", nil, firstErr
+			}
+			return "", nil, ctx.Err()
 		}
 
-		// fMP4/CMAF tracks need the EXT-X-MAP init segment fetched and written
-		// ahead of the media fragments. Resume-safe: skip if already on disk.
+		// Handle optional fMP4/CMAF EXT-X-MAP init segment.
+		trackMu.Lock()
+		stayInRam := !spilled
+		trackMu.Unlock()
+
+		if stayInRam {
+			var initBytes []byte
+			if initURI != "" {
+				var err error
+				initBytes, err = d.downloadSegmentBytes(ctx, Segment{URL: initURI, Index: -1}, lim)
+				if err != nil {
+					hold(&heldTrack{dir: segDir, playlist: pl, segments: memSegs}, memBytes)
+					return "", nil, fmt.Errorf("init segment: %w", err)
+				}
+				if budget.tryReserve(int64(len(initBytes))) {
+					memBytes += int64(len(initBytes))
+				} else {
+					trackMu.Lock()
+					spillErr := spillLocked()
+					trackMu.Unlock()
+					if spillErr != nil {
+						return "", nil, spillErr
+					}
+					if err := writeSegmentFile(filepath.Join(segDir, "init.mp4"), initBytes); err != nil {
+						return "", nil, err
+					}
+					stayInRam = false
+				}
+			}
+			if stayInRam {
+				hold(&heldTrack{dir: segDir, playlist: pl, init: initBytes, segments: memSegs}, memBytes)
+				return "", newRamTrack(initBytes, memSegs), nil
+			}
+		}
+
 		initPath := ""
 		if initURI != "" {
 			initPath = filepath.Join(segDir, "init.mp4")
 			if info, statErr := os.Stat(initPath); statErr != nil || info.Size() == 0 {
 				_, err := d.downloadSegment(ctx, Segment{URL: initURI, Index: -1}, initPath, lim)
 				if err != nil {
-					return fmt.Errorf("init segment: %w", err)
+					return "", nil, fmt.Errorf("init segment: %w", err)
 				}
 			}
 		}
 
-		return d.concatenateSegmentsDir(initPath, segments, segDir, outPath)
+		// Plain MPEG-TS needs no joined copy: ffmpeg reads the segments in place.
+		if initPath == "" && d.streamSegments {
+			paths := make([]string, len(segments))
+			for i, seg := range segments {
+				paths[i] = segmentPath(segDir, seg)
+			}
+			t, err := newFileTrack(paths)
+			return "", t, err
+		}
+
+		if err := d.concatenateSegmentsDir(initPath, segments, segDir, outPath); err != nil {
+			return "", nil, err
+		}
+		return outPath, nil, nil
 	}
 
 	// 6. Download all tracks (video + audio) in parallel. Segments within and
@@ -663,13 +882,24 @@ func (d *Downloader) downloadSelected(ctx context.Context, manifestURL string, q
 		}
 	}
 
+	var (
+		videoStream  *mediaTrack
+		audioStreams = make([]*mediaTrack, len(audioJobs))
+	)
 	if !audioOnly {
 		// Video track (index 0).
 		trackWG.Add(1)
 		go func() {
 			defer trackWG.Done()
-			if err := downloadTrack(tracksCtx, 0, videoPlaylist.InitURI, videoPlaylist.Segments, videoDir, videoPath); err != nil {
+			p, mem, err := downloadTrack(tracksCtx, 0, videoPlaylist, videoDir, videoPath)
+			if err != nil {
 				recordErr(fmt.Errorf("video track: %w", err))
+				return
+			}
+			if mem != nil {
+				videoStream = mem
+			} else {
+				videoPath = p
 			}
 		}()
 
@@ -680,12 +910,14 @@ func (d *Downloader) downloadSelected(ctx context.Context, manifestURL string, q
 		go func(ai int, aj audioJob) {
 			defer trackWG.Done()
 			audioDir := filepath.Join(tmpDir, fmt.Sprintf("audio_%d", ai))
-			if err := downloadTrack(tracksCtx, 1+ai, aj.playlist.InitURI, aj.playlist.Segments, audioDir, aj.outFile); err != nil {
+			p, mem, err := downloadTrack(tracksCtx, 1+ai, aj.playlist, audioDir, aj.outFile)
+			if err != nil {
 				recordErr(fmt.Errorf("audio track %d: %w", ai, err))
 				return
 			}
+			audioStreams[ai] = mem
 			resultAudio[ai] = domain.HLSAudioTrack{
-				Path:     aj.outFile,
+				Path:     p,
 				Name:     aj.rendition.Name,
 				Language: aj.rendition.Language,
 			}
@@ -709,7 +941,55 @@ func (d *Downloader) downloadSelected(ctx context.Context, manifestURL string, q
 	trackWG.Wait()
 
 	if trackErr != nil {
+		saveHeld()
+		releaseHeld()
 		return nil, trackErr
+	}
+
+	// Tracks that were not joined into a file are exposed through a single-use
+	// loopback HTTP server, so ffmpeg reads them straight from RAM or from their
+	// segment files.
+	cleanupFn := releaseHeld
+	hasStreams := videoStream != nil
+	if !hasStreams {
+		for _, m := range audioStreams {
+			if m != nil {
+				hasStreams = true
+				break
+			}
+		}
+	}
+	if hasStreams {
+		trackSrv, err := newTrackServer()
+		if err != nil {
+			saveHeld()
+			releaseHeld()
+			return nil, fmt.Errorf("start track server: %w", err)
+		}
+		if videoStream != nil {
+			ext := ".ts"
+			if videoPlaylist.InitURI != "" {
+				ext = ".mp4"
+			}
+			videoPath = trackSrv.addTrack("video"+ext, videoStream)
+		}
+		for ai, mem := range audioStreams {
+			if mem != nil {
+				ext := ".ts"
+				if audioJobs[ai].playlist.InitURI != "" {
+					ext = ".mp4"
+				}
+				resultAudio[ai].Path = trackSrv.addTrack(fmt.Sprintf("audio_%d%s", ai, ext), mem)
+			}
+		}
+		cleanupFn = func() {
+			trackSrv.Close()
+			releaseHeld()
+		}
+		d.logger.Info("serving episode streams to ffmpeg",
+			domain.F("episode", epLabel),
+			domain.F("ram_used", formatHLSBytes(heldBytes)),
+		)
 	}
 
 	var totalBytes int64
@@ -721,9 +1001,6 @@ func (d *Downloader) downloadSelected(ctx context.Context, manifestURL string, q
 		domain.F("episode", epLabel),
 		domain.F("quality", selected.Label()),
 		domain.F("audio_tracks", len(resultAudio)),
-		// Where the throughput controller started, where it ended up, and the
-		// highest it dared — the three numbers needed to tell "the link was the
-		// limit" from "we never ramped".
 		domain.F("concurrency_start", concurrencyStart),
 		domain.F("concurrency_final", lim.current()),
 		domain.F("concurrency_peak", lim.peakLimit()),
@@ -745,6 +1022,8 @@ func (d *Downloader) downloadSelected(ctx context.Context, manifestURL string, q
 		SubtitleTracks: resultSubtitles,
 		AudioFallback:  audioFellBack,
 		TempDir:        tmpDir,
+		Cleanup:        cleanupFn,
+		Keep:           saveHeld,
 	}, nil
 }
 
@@ -812,6 +1091,81 @@ func (l *adaptiveLimiter) observeError(err error) {
 // episode down for.
 func (e *statusError) throttled() bool {
 	return e.Code == http.StatusTooManyRequests || e.Code == http.StatusServiceUnavailable
+}
+
+// downloadSegmentBytes downloads a single segment into memory with retries.
+func (d *Downloader) downloadSegmentBytes(ctx context.Context, seg Segment, lim *adaptiveLimiter) ([]byte, error) {
+	if lim == nil {
+		lim = d.sharedLimiter()
+	}
+	var lastErr error
+	for attempt := 0; attempt < maxSegmentRetries; attempt++ {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if attempt > 0 {
+			delay := segmentRetryDelay * time.Duration(1<<(attempt-1))
+			if delay > 15*time.Second {
+				delay = 15 * time.Second
+			}
+			var se *statusError
+			if errors.As(lastErr, &se) && se.RetryAfter > delay {
+				delay = se.RetryAfter
+			}
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(delay):
+			}
+		}
+		if err := lim.acquire(ctx); err != nil {
+			return nil, err
+		}
+		data, err := d.fetchSegmentBytes(ctx, seg.URL)
+		if err == nil {
+			lim.done(int64(len(data)))
+			return data, nil
+		}
+		lim.observeError(err)
+		lim.release()
+		lastErr = err
+		if errors.Is(err, domain.ErrCDNSessionLimit) {
+			return nil, err
+		}
+	}
+	return nil, fmt.Errorf("after %d attempts: %w", maxSegmentRetries, lastErr)
+}
+
+func (d *Downloader) fetchSegmentBytes(ctx context.Context, segURL string) ([]byte, error) {
+	if err := d.sharedLimiter().waitSession(ctx); err != nil {
+		return nil, err
+	}
+	segCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(segCtx, http.MethodGet, segURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	applyHLSAuth(req, d.auth)
+
+	resp, err := d.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, cdnStatusError(resp)
+	}
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 {
+		return nil, fmt.Errorf("empty segment")
+	}
+	return data, nil
 }
 
 // downloadSegment admits each HTTP attempt separately. Backoff holds no slot;

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/procutil"
 )
 
 // Managed external tools (ffmpeg/ffprobe) are downloaded into <configDir>/bin so
@@ -267,6 +269,7 @@ func extractTarXzBinaries(ctx context.Context, archivePath, destDir string, bina
 	defer os.RemoveAll(tmpDir)
 
 	cmd := exec.CommandContext(ctx, "tar", "-xf", archivePath, "-C", tmpDir)
+	procutil.HideWindow(cmd)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("extract tar.xz failed (%v): %s — is `tar`/`xz` installed?",
 			err, strings.TrimSpace(string(out)))
@@ -346,7 +349,9 @@ func writeExecutable(path string, r io.Reader) error {
 func verifyTool(ctx context.Context, path string) error {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	return exec.CommandContext(ctx, path, "-version").Run()
+	cmd := exec.CommandContext(ctx, path, "-version")
+	procutil.HideWindow(cmd)
+	return cmd.Run()
 }
 
 // DepsView reports tool availability and whether an in-app install is possible.

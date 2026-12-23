@@ -10,6 +10,8 @@ type Series struct {
 	ID            SeriesID
 	Title         string
 	OriginalTitle string
+	Type          string // kino.watch item type (movie, serial, docuserial, …)
+	Year          int
 	Description   string
 	PosterURL     string
 	Seasons       []Season // ascending by Number (Req 2.4)

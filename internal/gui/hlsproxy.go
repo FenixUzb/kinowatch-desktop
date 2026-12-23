@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"bufio"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -17,8 +18,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
-	"github.com/ZioSHik/kinopub-gui/internal/services/proxyprovider"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/services/proxyprovider"
 )
 
 // randomKey returns n cryptographically-random bytes for signing proxy URLs.
@@ -61,6 +62,92 @@ func (s *Server) signHLS(raw string) string {
 // absolute media URL through handleHLSProxy.
 func (s *Server) proxiedHLSURL(raw string) string {
 	return "/api/hls?u=" + url.QueryEscape(raw) + "&s=" + s.signHLS(raw)
+}
+
+// proxiedSubtitleURL returns a same-origin, signed URL that fetches an
+// external subtitle track and serves it as WebVTT for HTML5 <track>.
+func (s *Server) proxiedSubtitleURL(raw string) string {
+	return "/api/subtitle?u=" + url.QueryEscape(raw) + "&s=" + s.signHLS(raw)
+}
+
+var srtTimeRe = regexp.MustCompile(`^(\d{1,2}:\d{2}:\d{2}),(\d{3})\s*-->\s*(\d{1,2}:\d{2}:\d{2}),(\d{3})(.*)$`)
+
+// srtToWebVTT converts SubRip (.srt) subtitle text into WebVTT for HTML5
+// <track>. Already-valid WebVTT input is returned with BOM stripped.
+func srtToWebVTT(raw string) string {
+	clean := strings.TrimPrefix(raw, "\uFEFF")
+	clean = strings.ReplaceAll(clean, "\r\n", "\n")
+	clean = strings.ReplaceAll(clean, "\r", "\n")
+	trimmed := strings.TrimSpace(clean)
+	if strings.HasPrefix(trimmed, "WEBVTT") {
+		return clean
+	}
+	var out strings.Builder
+	out.WriteString("WEBVTT\n\n")
+	sc := bufio.NewScanner(strings.NewReader(clean))
+	// Allow long styled lines without hitting the default 64 KB scanner cap.
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for sc.Scan() {
+		line := sc.Text()
+		if m := srtTimeRe.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
+			start := padHH(m[1]) + "." + m[2]
+			end := padHH(m[3]) + "." + m[4]
+			out.WriteString(start)
+			out.WriteString(" --> ")
+			out.WriteString(end)
+			out.WriteString(m[5])
+			out.WriteByte('\n')
+			continue
+		}
+		out.WriteString(line)
+		out.WriteByte('\n')
+	}
+	return out.String()
+}
+
+func padHH(hms string) string {
+	if len(hms) == 7 && hms[1] == ':' {
+		return "0" + hms
+	}
+	return hms
+}
+
+func (s *Server) handleSubtitleProxy(w http.ResponseWriter, r *http.Request) {
+	raw := r.URL.Query().Get("u")
+	sig := r.URL.Query().Get("s")
+	if raw == "" || !hmac.Equal([]byte(s.signHLS(raw)), []byte(sig)) {
+		writeErr(w, http.StatusForbidden, "invalid subtitle token")
+		return
+	}
+	target, err := url.Parse(raw)
+	if err != nil || (target.Scheme != "http" && target.Scheme != "https") {
+		writeErr(w, http.StatusBadRequest, "bad subtitle url")
+		return
+	}
+	if !hlsTargetAllowed(raw) {
+		writeErr(w, http.StatusBadRequest, "forbidden subtitle target")
+		return
+	}
+	resp, err := s.fetchHLS(r.Context(), raw, "")
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		writeErr(w, http.StatusBadGateway, fmt.Sprintf("subtitle upstream HTTP %d", resp.StatusCode))
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	vtt := srtToWebVTT(string(body))
+	w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, vtt)
 }
 
 func (s *Server) handleHLSProxy(w http.ResponseWriter, r *http.Request) {

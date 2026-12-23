@@ -77,26 +77,40 @@ func (p Posters) Best() string {
 	}
 }
 
+// TrailerInfo holds optional trailer metadata attached to an item.
+type TrailerInfo struct {
+	ID  json.Number `json:"id"`
+	URL string      `json:"url"`
+}
+
 // Item is a catalog entry. The same struct serves both list/search summaries
 // and the full single-item response (fields absent in summaries stay zero).
 type Item struct {
-	ID            json.Number `json:"id"`
-	Type          string      `json:"type"`
-	Title         string      `json:"title"`
-	Subname       string      `json:"subname"` // original title, when provided separately
-	Year          int         `json:"year"`
-	Plot          string      `json:"plot"`
-	Director      string      `json:"director"` // comma-separated names
-	Cast          string      `json:"cast"`     // comma-separated names
-	Posters       Posters     `json:"posters"`
-	IMDBRating    float64     `json:"imdb_rating"`
-	KinopoiskRate float64     `json:"kinopoisk_rating"`
-	RatingVotes   int         `json:"rating"`            // kino.watch upvote count (NOT a score)
-	RatingPercent int         `json:"rating_percentage"` // kino.watch liked %, → local 0–10 score
-	Quality       int         `json:"quality"`           // max resolution (e.g. 2160, 1080)
-	Genres        []NamedID   `json:"genres"`
-	Countries     []NamedID   `json:"countries"`
-	Duration      Duration    `json:"duration"`
+	ID            json.Number  `json:"id"`
+	Type          string       `json:"type"`
+	Title         string       `json:"title"`
+	Subname       string       `json:"subname"` // original title, when provided separately
+	Year          int          `json:"year"`
+	Plot          string       `json:"plot"`
+	Director      string       `json:"director"` // comma-separated names
+	Cast          string       `json:"cast"`     // comma-separated names
+	Posters       Posters      `json:"posters"`
+	IMDB          int          `json:"imdb"`
+	Kinopoisk     int          `json:"kinopoisk"`
+	IMDBRating    float64      `json:"imdb_rating"`
+	KinopoiskRate float64      `json:"kinopoisk_rating"`
+	RatingVotes   int          `json:"rating"`            // kino.watch upvote count (NOT a score)
+	RatingPercent int          `json:"rating_percentage"` // kino.watch liked %, → local 0–10 score
+	Quality       int          `json:"quality"`           // max resolution (e.g. 2160, 1080)
+	Voice         string       `json:"voice"`
+	AgeRating     int          `json:"age_rating"`
+	Finished      bool         `json:"finished"`
+	InWatchlist   bool         `json:"in_watchlist"`
+	Subscribed    bool         `json:"subscribed"`
+	Trailer       *TrailerInfo `json:"trailer,omitempty"`
+	Genres        []NamedID    `json:"genres"`
+	Countries     []NamedID    `json:"countries"`
+	Duration      Duration     `json:"duration"`
 
 	// Movies expose their playable versions under videos; serials under seasons.
 	Videos  []Video  `json:"videos"`

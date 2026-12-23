@@ -11,12 +11,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ZioSHik/kinopub-gui/internal/app/kinopub"
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
-	"github.com/ZioSHik/kinopub-gui/internal/lib/fsutil"
-	"github.com/ZioSHik/kinopub-gui/internal/lib/logx"
-	"github.com/ZioSHik/kinopub-gui/internal/services/hlsdownloader"
-	"github.com/ZioSHik/kinopub-gui/internal/services/kinopubapi"
+	"github.com/FenixUzb/kinowatch-desktop/internal/app/kinopub"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/fsutil"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/logx"
+	"github.com/FenixUzb/kinowatch-desktop/internal/services/hlsdownloader"
+	"github.com/FenixUzb/kinowatch-desktop/internal/services/kinopubapi"
 )
 
 // Job status values.
@@ -398,6 +398,8 @@ type JobManager struct {
 	// counts safe to raise: the socket budget is decided by measurement in one
 	// place instead of being multiplied by however many downloads are alive.
 	limiter *hlsdownloader.Limiter
+	// onNotify, when set, delivers OS desktop notifications on job completion.
+	onNotify func(title, body string)
 }
 
 func newJobManager(hub *Hub) *JobManager {
@@ -1239,6 +1241,98 @@ func (m *JobManager) liveOutputPaths() []string {
 	return paths
 }
 
+// activeCount reports how many jobs are currently downloading, resolving, or queued.
+func (m *JobManager) activeCount() int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	n := 0
+	for _, j := range m.jobs {
+		j.mu.Lock()
+		if j.status == statusRunning || j.status == statusResolving || j.status == statusQueued {
+			n++
+		}
+		j.mu.Unlock()
+	}
+	return n
+}
+
+// pauseOrResumeAll pauses all running/queued jobs if any are active; otherwise
+// resumes all paused jobs. Returns (pausedNow, affectedCount).
+func (m *JobManager) pauseOrResumeAll() (bool, int) {
+	m.mu.RLock()
+	var activeIDs, pausedIDs []string
+	for id, j := range m.jobs {
+		j.mu.Lock()
+		switch j.status {
+		case statusRunning, statusResolving, statusQueued:
+			activeIDs = append(activeIDs, id)
+		case statusPaused:
+			pausedIDs = append(pausedIDs, id)
+		}
+		j.mu.Unlock()
+	}
+	m.mu.RUnlock()
+	if len(activeIDs) > 0 {
+		n := 0
+		for _, id := range activeIDs {
+			if m.pauseJob(id) {
+				n++
+			}
+		}
+		return true, n
+	}
+	n := 0
+	for _, id := range pausedIDs {
+		if m.resumeJob(id) {
+			n++
+		}
+	}
+	return false, n
+}
+
+// hasActiveJobs reports whether any job still owns work in progress (including
+// paused or failed jobs whose partial files in the work folder are needed for
+// resume/retry).
+func (m *JobManager) hasActiveJobs() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, j := range m.jobs {
+		j.mu.Lock()
+		active := !isFinishedStatus(j.status)
+		j.mu.Unlock()
+		if active {
+			return true
+		}
+	}
+	return false
+}
+
+// claimedEpisodes returns every episode key the queue already covers for jobs
+// whose URL the matcher accepts — both resolved rows and pending selections.
+func (m *JobManager) claimedEpisodes(match func(url string) bool) map[string]bool {
+	m.mu.RLock()
+	jobs := make([]*Job, 0, len(m.jobs))
+	for _, j := range m.jobs {
+		jobs = append(jobs, j)
+	}
+	m.mu.RUnlock()
+
+	out := make(map[string]bool)
+	for _, j := range jobs {
+		j.mu.Lock()
+		if match(j.url) {
+			for _, k := range j.cfg.SelectedEpisodes {
+				out[epKey(k)] = true
+			}
+			for key := range j.episodes {
+				out[key] = true
+			}
+		}
+		j.mu.Unlock()
+	}
+	return out
+}
+
 func (m *JobManager) list() []JobView {
 	m.mu.RLock()
 	jobs := make([]*Job, 0, len(m.jobs))
@@ -1453,8 +1547,24 @@ func (m *JobManager) run(parent context.Context, j *Job, cfg domain.RunConfig, t
 	} else {
 		settleUnfinishedEpisodesLocked(j, ctx.Err() != nil)
 	}
+	finalStatus := j.status
+	jobTitle := j.title
 	j.mu.Unlock()
 	m.publishNow(j)
+
+	if finalStatus == statusCompleted && result.Succeeded > 0 && m.onNotify != nil {
+		label := jobTitle
+		if label == "" {
+			label = j.url
+		}
+		var body string
+		if result.Succeeded == 1 {
+			body = fmt.Sprintf("Загрузка завершена: %s", label)
+		} else {
+			body = fmt.Sprintf("Скачано серий (%d): %s", result.Succeeded, label)
+		}
+		m.onNotify("kino.watch — Готово", body)
+	}
 }
 
 // nothingLeftButPausedLocked reports whether the engine has nothing left to do
@@ -2019,3 +2129,31 @@ func containsKey(keys []domain.EpisodeKey, k domain.EpisodeKey) bool {
 
 // Canonicalize existing parents too, including a not-yet-created output folder.
 func canonicalOutput(path string) string { return fsutil.CanonicalPath(path) }
+
+// stopForExit pauses every running download and waits (up to timeout) for the
+// engines to stop, so segments buffered in RAM reach the disk before the process
+// ends. The cards come back paused on the next start, as after any restart.
+func (m *JobManager) stopForExit(timeout time.Duration) {
+	active := func() []string {
+		m.mu.RLock()
+		defer m.mu.RUnlock()
+		var ids []string
+		for id, j := range m.jobs {
+			j.mu.Lock()
+			if j.status == statusRunning || j.status == statusResolving {
+				ids = append(ids, id)
+			}
+			j.mu.Unlock()
+		}
+		return ids
+	}
+	deadline := time.Now().Add(timeout)
+	for ids := active(); len(ids) > 0 && time.Now().Before(deadline); ids = active() {
+		for _, id := range ids {
+			m.pauseJob(id) // repeated: a queued job may start as another one stops
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	m.markPersistDirty()
+	m.persistNow()
+}

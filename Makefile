@@ -8,7 +8,7 @@ DEV_PORT ?= 8765
 
 # Windows GUI builds link with -H windowsgui so double-clicking the .exe does not
 # pop a console window. An icon is embedded automatically when a generated
-# cmd/kinopub-gui/resource_windows_amd64.syso is present (see `make winsyso`).
+# cmd/kinowatch-desktop/resource_windows_amd64.syso is present (see `make winsyso`).
 BUILD_WINGUI := go build -ldflags "$(LDFLAGS) -H windowsgui" -trimpath
 
 .PHONY: help all build gui web web-install run dev test test-integration vet clean release-gui icons app dmg winsyso
@@ -30,7 +30,7 @@ all: web gui ## Build the web UI and the GUI binary (default)
 ##@ Frontend
 
 web-install: ## Install the frontend npm dependencies
-	cd web && npm install
+	cd web && npm ci
 
 # Build the React frontend into web/dist (embedded by the Go binary via go:embed).
 web: ## Build the React frontend into web/dist
@@ -50,7 +50,7 @@ dev: gui ## Run the frontend dev server (starts the backend too, unless one is a
 		echo "    NOTE: that process was NOT rebuilt. Restart it to pick up Go changes."; \
 	else \
 		echo "==> starting backend on 127.0.0.1:$(DEV_PORT)"; \
-		./kinopub-gui -addr 127.0.0.1:$(DEV_PORT) -no-open & \
+		./kinowatch-desktop -addr 127.0.0.1:$(DEV_PORT) -no-open & \
 		backend=$$!; \
 		trap "kill $$backend 2>/dev/null || true" EXIT INT TERM; \
 	fi; \
@@ -59,14 +59,14 @@ dev: gui ## Run the frontend dev server (starts the backend too, unless one is a
 ##@ Go binaries
 
 # The web GUI (embeds web/dist — run `make web` first for a fresh UI).
-gui: ## Build the kinopub-gui binary (embeds web/dist)
-	$(BUILD) -o kinopub-gui ./cmd/kinopub-gui
+gui: ## Build the kinowatch-desktop binary (embeds web/dist)
+	$(BUILD) -o kinowatch-desktop ./cmd/kinowatch-desktop
 
 build: gui ## Alias for `gui`
 
 # Build the UI then run the GUI (opens a browser tab).
 run: web gui ## Build the UI and run the GUI (opens a browser tab)
-	./kinopub-gui
+	./kinowatch-desktop
 
 ##@ Checks
 
@@ -83,7 +83,7 @@ vet: ## Run go vet
 	go vet ./...
 
 clean: ## Remove the built binaries and web/dist
-	rm -f kinopub kinopub-* kinopub-gui kinopub-gui-*
+	rm -f kinowatch-desktop kinowatch-desktop-*
 	rm -rf web/dist
 
 ##@ Release
@@ -92,13 +92,13 @@ clean: ## Remove the built binaries and web/dist
 # Cross-compiled targets are CGO-off; darwin built on a Mac keeps CGO for the
 # native menu-bar (systray) / Cocoa app shell.
 release-gui: web ## Cross-compile the GUI for macOS, Linux and Windows
-	GOOS=darwin  GOARCH=arm64                $(BUILD) -o kinopub-gui-darwin-arm64      ./cmd/kinopub-gui
-	GOOS=darwin  GOARCH=amd64                $(BUILD) -o kinopub-gui-darwin-amd64      ./cmd/kinopub-gui
-	CGO_ENABLED=0 GOOS=linux   GOARCH=amd64  $(BUILD) -o kinopub-gui-linux-amd64       ./cmd/kinopub-gui
-	CGO_ENABLED=0 GOOS=linux   GOARCH=arm64  $(BUILD) -o kinopub-gui-linux-arm64       ./cmd/kinopub-gui
-	CGO_ENABLED=0 GOOS=windows GOARCH=amd64  $(BUILD_WINGUI) -o kinopub-gui-windows-amd64.exe ./cmd/kinopub-gui
+	GOOS=darwin  GOARCH=arm64                $(BUILD) -o kinowatch-desktop-darwin-arm64      ./cmd/kinowatch-desktop
+	GOOS=darwin  GOARCH=amd64                $(BUILD) -o kinowatch-desktop-darwin-amd64      ./cmd/kinowatch-desktop
+	CGO_ENABLED=0 GOOS=linux   GOARCH=amd64  $(BUILD) -o kinowatch-desktop-linux-amd64       ./cmd/kinowatch-desktop
+	CGO_ENABLED=0 GOOS=linux   GOARCH=arm64  $(BUILD) -o kinowatch-desktop-linux-arm64       ./cmd/kinowatch-desktop
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64  $(BUILD_WINGUI) -o kinowatch-desktop-windows-amd64.exe ./cmd/kinowatch-desktop
 	@echo "Built GUI release binaries:"
-	@ls -la kinopub-gui-*
+	@ls -la kinowatch-desktop-*
 
 ##@ Packaging
 
@@ -107,14 +107,14 @@ release-gui: web ## Cross-compile the GUI for macOS, Linux and Windows
 icons: ## Regenerate the app icons from web/public/favicon.svg
 	./scripts/gen-icons.sh
 
-# Build KinoPub.app and a drag-to-install .dmg for the host arch (macOS only).
+# Build KinoWatch Desktop.app and a drag-to-install .dmg for the host arch (macOS only).
 # `app` is an alias; the script produces both. Set ARCH=x86_64 for Intel.
-app dmg: web ## Build KinoPub.app and a .dmg (macOS; ARCH=x86_64 for Intel)
+app dmg: web ## Build KinoWatch Desktop.app and a .dmg (macOS; ARCH=x86_64 for Intel)
 	./scripts/package-macos.sh
 
 # Embed the Windows icon by generating a .syso resource (needs goversioninfo and
 # build/icons/icon.ico). Run before `make release-gui` for an icon'd .exe.
 winsyso: ## Generate the Windows icon resource (.syso) for release-gui
-	go run github.com/josephspurrier/goversioninfo/cmd/goversioninfo@latest \
+	go run github.com/josephspurrier/goversioninfo/cmd/goversioninfo@v1.7.0 \
 		-skip-versioninfo -icon build/icons/icon.ico -64 \
-		-o cmd/kinopub-gui/resource_windows_amd64.syso
+		-o cmd/kinowatch-desktop/resource_windows_amd64.syso

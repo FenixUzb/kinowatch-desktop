@@ -30,12 +30,12 @@ import { PosterImage, ProgressBar } from "./ui";
 function StatusBadge({ status }: { status: JobView["status"] }) {
   const { t } = useI18n();
   const map: Record<JobView["status"], { label: string; cls: string; icon: any; spin?: boolean }> = {
-    queued: { label: "Queued", cls: "border-white/10 bg-white/[0.04] text-slate-400", icon: Clock },
+    queued: { label: "Queued", cls: "border-white/10 bg-white/4 text-slate-400", icon: Clock },
     resolving: { label: "Resolving", cls: "border-gold-500/30 bg-gold-500/10 text-gold-300", icon: Loader2, spin: true },
     running: { label: "Downloading", cls: "border-gold-500/30 bg-gold-500/10 text-gold-300", icon: Loader2, spin: true },
     completed: { label: "Completed", cls: "border-emerald-500/25 bg-emerald-500/10 text-emerald-300", icon: CheckCircle2 },
     failed: { label: "Failed", cls: "border-ember-500/30 bg-ember-500/10 text-ember-400", icon: XCircle },
-    canceled: { label: "Canceled", cls: "border-white/10 bg-white/[0.04] text-slate-400", icon: Ban },
+    canceled: { label: "Canceled", cls: "border-white/10 bg-white/4 text-slate-400", icon: Ban },
     paused: { label: "Paused", cls: "border-amber-500/30 bg-amber-500/10 text-amber-300", icon: Pause },
   };
   const it = map[status];
@@ -125,7 +125,7 @@ function EpisodeRow({
   const cancelEp = act(() => api.cancelEpisode(jobId, ep.season, ep.episode), t("{ep} canceled — the rest keep downloading", { ep: ep.key }));
 
   return (
-    <div className="rounded-xl border border-white/[0.05] bg-ink-900/40 px-3 py-2.5">
+    <div className="rounded-xl border border-white/5 bg-ink-900/40 px-3 py-2.5">
       <div className="flex items-center gap-3">
         <span
           className={clsx(
@@ -134,7 +134,7 @@ function EpisodeRow({
             ep.state === "failed" && "bg-ember-500/15 text-ember-400",
             ep.state === "deferred" && "bg-sky-500/15 text-sky-300",
             ep.state === "paused" && "bg-amber-500/15 text-amber-300",
-            (ep.state === "running" || ep.state === "pending") && "bg-white/[0.05] text-slate-400",
+            (ep.state === "running" || ep.state === "pending") && "bg-white/5 text-slate-400",
           )}
         >
           {ep.state === "completed" ? (
@@ -274,7 +274,7 @@ function EpisodeMeta({
       </div>
 
       {ep.tracks && ep.tracks.length > 0 && active && (
-        <div className="mt-2 space-y-1.5 border-l border-white/[0.06] pl-3">
+        <div className="mt-2 space-y-1.5 border-l border-white/6 pl-3">
           {ep.tracks.map((tr, i) => (
             <div key={i}>
               <div className="flex items-center justify-between text-[11px] text-slate-500">
@@ -525,7 +525,7 @@ export function JobCard({ job }: { job: JobView }) {
   );
 
   return (
-    <div className="card animate-fade-in overflow-hidden transition hover:border-white/[0.12]">
+    <div className="card animate-fade-in overflow-hidden transition hover:border-white/12">
       <div className="flex gap-4 p-4">
         {/* self-start matters: as a stretched flex item the poster would get a
             definite height, which overrides aspect-ratio and squeezes the art
@@ -533,7 +533,7 @@ export function JobCard({ job }: { job: JobView }) {
         <PosterImage
           url={job.posterUrl}
           alt={job.title}
-          className="aspect-[2/3] w-20 shrink-0 self-start rounded-lg border border-white/[0.08]"
+          className="aspect-2/3 w-20 shrink-0 self-start rounded-lg border border-white/8"
         />
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-3">
@@ -608,10 +608,10 @@ export function JobCard({ job }: { job: JobView }) {
               className={clsx(
                 "mt-2 flex items-start gap-1.5 rounded-lg px-2 py-1.5 text-xs",
                 canceledStop
-                  ? "bg-white/[0.04] text-slate-400"
+                  ? "bg-white/4 text-slate-400"
                   : timedOut
-                    ? "bg-gold-500/[0.08] text-gold-300"
-                    : "bg-ember-500/[0.08] text-ember-400",
+                    ? "bg-gold-500/8 text-gold-300"
+                    : "bg-ember-500/8 text-ember-400",
               )}
             >
               {canceledStop ? (
@@ -619,7 +619,7 @@ export function JobCard({ job }: { job: JobView }) {
               ) : (
                 <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               )}
-              <span className="min-w-0 break-words">{errorText}</span>
+              <span className="min-w-0 wrap-break-word">{errorText}</span>
             </div>
           )}
 
@@ -684,7 +684,7 @@ export function JobCard({ job }: { job: JobView }) {
       </div>
 
       {showEps && totalEps > 0 && !single && (
-        <div className="grid gap-2 border-t border-white/[0.05] bg-black/20 p-4 md:grid-cols-2">
+        <div className="grid gap-2 border-t border-white/5 bg-black/20 p-4 md:grid-cols-2">
           {job.episodes.map((ep) => (
             <EpisodeRow
               key={ep.key}

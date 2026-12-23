@@ -55,7 +55,7 @@ export function KinopubLogin() {
           </button>
         </div>
       ) : kpauth.pending && kpauth.userCode ? (
-        <div className="space-y-3 rounded-xl border border-gold-500/25 bg-gold-500/[0.06] p-4">
+        <div className="space-y-3 rounded-xl border border-gold-500/25 bg-gold-500/6 p-4">
           <p className="text-sm text-slate-300">
             {t("Open the link and enter this code:")}
           </p>

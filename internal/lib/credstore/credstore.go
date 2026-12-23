@@ -29,7 +29,7 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/ZioSHik/kinopub-gui/internal/lib/fsutil"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/fsutil"
 	"golang.org/x/crypto/pbkdf2"
 )
 

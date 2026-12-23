@@ -36,6 +36,7 @@ export function BookmarksPage({
   );
   const folders = usePaged<DiscoverBookmark>({
     enabled: loggedIn && !folderId,
+    cacheKey: "bookmarks-folders",
     sourceKey: "folders",
     load: loadFolders,
     onAppendError: appendFailed,
@@ -44,6 +45,7 @@ export function BookmarksPage({
   const loadItems = useCallback((p: number) => api.discoverBookmark(folderId || "", p), [folderId]);
   const feed = usePaged<DiscoverItem>({
     enabled: loggedIn && !!folderId,
+    cacheKey: "bookmarks-items",
     sourceKey: folderId || "",
     load: loadItems,
     onAppendError: appendFailed,
@@ -140,7 +142,7 @@ function FoldersGrid({ folders, onOpen }: { folders: DiscoverBookmark[]; onOpen:
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
       {folders.map((b) => (
         <button key={b.id} onClick={() => onOpen(b)} className="group text-left" title={b.title}>
-          <div className="flex aspect-video w-full items-center justify-center rounded-xl bg-gradient-to-br from-ink-700 to-ink-850 transition duration-200 group-hover:from-ink-600 group-hover:to-ink-800">
+          <div className="flex aspect-video w-full items-center justify-center rounded-xl bg-linear-to-br from-ink-700 to-ink-850 transition duration-200 group-hover:from-ink-600 group-hover:to-ink-800">
             <Bookmark className="h-8 w-8 text-gold-300/70" />
           </div>
           <p className="mt-1.5 truncate text-sm font-medium text-slate-200">{b.title}</p>

@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
-	"github.com/ZioSHik/kinopub-gui/internal/lib/fsutil"
-	"github.com/ZioSHik/kinopub-gui/internal/services/doctor"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/fsutil"
+	"github.com/FenixUzb/kinowatch-desktop/internal/services/doctor"
 )
 
 // DoctorRequest is the body of POST /api/doctor.
@@ -19,6 +19,10 @@ type DoctorRequest struct {
 	OutputDir string `json:"outputDir"`
 	Fix       bool   `json:"fix"`
 	CleanTmp  bool   `json:"cleanTmp"`
+	// WorkDir and WorkDirBusy are filled in by the server from the settings and
+	// the job queue; the UI does not send them.
+	WorkDir     string `json:"-"`
+	WorkDirBusy bool   `json:"-"`
 }
 
 // DoctorIssueView is a serialized doctor.Issue.
@@ -47,7 +51,15 @@ type DoctorReportView struct {
 	// still ran, so the user sees what's wrong — just nothing was deleted.
 	RepairBlocked bool              `json:"repairBlocked,omitempty"`
 	Issues        []DoctorIssueView `json:"issues"`
-	Logs          []LogEntry        `json:"logs,omitempty"`
+	// Work-folder summary: what an interrupted download left behind, and how
+	// much of it this run removed. WorkDirBusy means the folder was skipped
+	// because a download is still using it.
+	WorkDir        string     `json:"workDir,omitempty"`
+	WorkDirItems   int        `json:"workDirItems"`
+	WorkDirBytes   int64      `json:"workDirBytes"`
+	WorkDirRemoved int        `json:"workDirRemoved"`
+	WorkDirBusy    bool       `json:"workDirBusy"`
+	Logs           []LogEntry `json:"logs,omitempty"`
 }
 
 // runDoctor checks the downloads under req.OutputDir. liveRoots are the output
@@ -74,6 +86,10 @@ func runDoctor(ctx context.Context, req DoctorRequest, liveRoots []string) (*Doc
 	// that the running engine is updating as episodes complete.
 	// So when the folder under the microscope overlaps a live download's output
 	// folder, we still report, but we don't touch anything.
+	// Preserve whether the user requested temp cleanup for the work folder:
+	// WorkDir has its own global busy check (req.WorkDirBusy) independent of
+	// whether req.OutputDir overlaps a live job.
+	cleanWork := req.CleanTmp
 	blocked := false
 	for _, root := range liveRoots {
 		if pathsOverlap(req.OutputDir, root) {
@@ -140,9 +156,32 @@ func runDoctor(ctx context.Context, req DoctorRequest, liveRoots []string) (*Doc
 			})
 		}
 	}
-	// Do not present a partially failed check or repair as a successful run.
+	// The work folder is global, not per-series, so it is scanned once.
+	if req.WorkDir != "" {
+		work, err := doctor.ScanWorkDir(req.WorkDir, req.WorkDirBusy, cleanWork, logger)
+		if err != nil {
+			logger.Warn("work folder scan failed", domain.F("error", err.Error()))
+		} else {
+			view.WorkDir = work.Dir
+			view.WorkDirItems = len(work.Entries)
+			view.WorkDirBytes = work.Bytes
+			view.WorkDirRemoved = work.Removed
+			view.WorkDirBusy = work.Busy
+			if len(work.Entries) > 0 && work.Removed < len(work.Entries) {
+				view.HasIssues = true
+			}
+		}
+	}
+
+	// Do not present a partially failed check or repair as a successful run,
+	// unless the folder simply has no downloads yet while the work folder gave
+	// a real summary to report.
 	if firstErr != nil {
-		return nil, firstErr
+		if view.StateFile == "" && view.WorkDir != "" {
+			logger.Warn("no downloads to check in this folder", domain.F("error", firstErr.Error()))
+		} else {
+			return nil, firstErr
+		}
 	}
 	view.Logs = capture.entries
 	return view, nil

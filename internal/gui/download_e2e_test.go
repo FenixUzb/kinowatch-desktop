@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
-	"github.com/ZioSHik/kinopub-gui/internal/services/kinopubapi"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/services/kinopubapi"
 )
 
 type auditRoundTripper func(*http.Request) (*http.Response, error)

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
 )
 
 // writeBrokenSeries lays out a series folder that gives the doctor exactly two

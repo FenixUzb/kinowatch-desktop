@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
 )
 
 // fakeHLSDownloader simulates the HLS downloader. For each episode key it can

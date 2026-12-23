@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
 )
 
 func TestIsLoopbackHost(t *testing.T) {
@@ -206,7 +206,7 @@ func TestDeleteLibrarySeries(t *testing.T) {
 	if err := os.MkdirAll(seriesDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(seriesDir, stateFileName), []byte("{}"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(seriesDir, stateFileName), []byte(`{"completed":{"S1E1":{"season":1,"episode":1,"path":"S1E1.mkv"}}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(seriesDir, "S1E1.mkv"), []byte("video"), 0o644); err != nil {
@@ -216,28 +216,84 @@ func TestDeleteLibrarySeries(t *testing.T) {
 	// Reject: directory without a state file.
 	noState := filepath.Join(root, "Random")
 	_ = os.MkdirAll(noState, 0o755)
-	if err := deleteLibrarySeries(noState, roots); err == nil {
+	if _, err := deleteLibrarySeries(noState, roots); err == nil {
 		t.Error("expected rejection of a dir without a state file")
 	}
 
 	// Reject: the library root itself.
-	if err := deleteLibrarySeries(root, roots); err == nil {
+	if _, err := deleteLibrarySeries(root, roots); err == nil {
 		t.Error("expected rejection of the library root itself")
 	}
 
 	// Reject: a path outside the configured roots.
 	outside := t.TempDir()
 	_ = os.WriteFile(filepath.Join(outside, stateFileName), []byte("{}"), 0o644)
-	if err := deleteLibrarySeries(outside, roots); err == nil {
+	if _, err := deleteLibrarySeries(outside, roots); err == nil {
 		t.Error("expected rejection of a path outside the library roots")
 	}
 
-	// Accept: the valid series dir, and it's actually removed.
-	if err := deleteLibrarySeries(seriesDir, roots); err != nil {
-		t.Fatalf("deleteLibrarySeries(valid): %v", err)
+	// Accept: everything the app recorded goes, the folder with it.
+	if kept, err := deleteLibrarySeries(seriesDir, roots); err != nil || kept != 0 {
+		t.Fatalf("deleteLibrarySeries(valid) = %d, %v", kept, err)
 	}
 	if _, err := os.Stat(seriesDir); !os.IsNotExist(err) {
 		t.Error("series dir should have been removed")
+	}
+}
+
+// A folder can hold the user's own files next to ours. Deleting the title from
+// the library must take only what the app downloaded.
+func TestDeleteLibrarySeries_KeepsForeignFiles(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "Show")
+	season := filepath.Join(dir, "Season 01")
+	ours := filepath.Join(season, "S01E01 - Pilot [1080p].mkv")
+	for _, p := range []string{
+		ours,
+		filepath.Join(season, "S01E01 - Pilot [1080p].rus.srt"),
+		filepath.Join(season, "S01E01 - Pilot [1080p].rus.2.srt"),
+		filepath.Join(season, "S01E02.mkv.ts.hls-tmp", "video", "seg_00000.ts"),
+		filepath.Join(dir, "mine", "Show 01.mkv"),
+		filepath.Join(season, "mine.srt"),
+	} {
+		writeSized(t, p, 10)
+	}
+	writeStateFile(t, dir, domain.DownloadState{Series: "7", Completed: map[string]domain.CompletedRec{
+		"S1E1": {Season: 1, Episode: 1, Path: ours},
+	}})
+
+	kept, err := deleteLibrarySeries(dir, []string{root})
+	if err != nil || kept != 2 {
+		t.Fatalf("kept = %d, err = %v; want 2 files kept", kept, err)
+	}
+	var left []string
+	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, _ error) error {
+		if !d.IsDir() {
+			left = append(left, d.Name())
+		}
+		return nil
+	})
+	if len(left) != 2 || left[0] != "mine.srt" || left[1] != "Show 01.mkv" {
+		t.Fatalf("left on disk: %v", left)
+	}
+}
+
+func TestDeleteLibraryEpisode_RemovesItsSubtitles(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "Show")
+	one, two := filepath.Join(dir, "S01E01.mkv"), filepath.Join(dir, "S01E02.mkv")
+	for _, n := range []string{"S01E01.mkv", "S01E01.rus.srt", "S01E01.eng.srt", "S01E02.mkv", "S01E02.rus.srt"} {
+		writeSized(t, filepath.Join(dir, n), 10)
+	}
+	writeStateFile(t, dir, domain.DownloadState{Series: "7", Completed: map[string]domain.CompletedRec{
+		"S1E1": {Season: 1, Episode: 1, Path: one}, "S1E2": {Season: 1, Episode: 2, Path: two},
+	}})
+	if err := deleteLibraryEpisode(dir, "S1E1", []string{root}); err != nil {
+		t.Fatal(err)
+	}
+	subs, _ := filepath.Glob(filepath.Join(dir, "*.srt"))
+	if len(subs) != 1 || filepath.Base(subs[0]) != "S01E02.rus.srt" {
+		t.Fatalf("subtitles left: %v", subs)
 	}
 }
 

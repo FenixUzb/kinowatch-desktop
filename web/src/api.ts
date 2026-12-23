@@ -138,20 +138,65 @@ export interface UpdateStatus {
 
 export interface Settings {
   outputPath: string;
+  workDir: string;
   quality: string;
   container: string;
   proxy: string;
   verbosity: string;
   theme: string;
+  watchIntervalMinutes: number;
+  ramBuffer?: boolean;
+  ramBufferLimitMb?: number;
+  cleanNaming?: boolean;
+  externalSubtitles?: boolean;
+  desktopNotifications?: boolean;
+  allowLan?: boolean;
   libraryDirs: string[] | null;
+}
+
+export interface DiskUsage {
+  path: string;
+  freeBytes: number;
+  totalBytes: number;
+}
+
+export interface NetworkInfo {
+  allowLan: boolean;
+  urls: string[];
+  port?: number;
+}
+
+export interface AutostartStatus {
+  supported: boolean;
+  enabled: boolean;
+}
+
+export interface WatchView {
+  id: string;
+  url: string;
+  title: string;
+  posterUrl?: string;
+  seasons?: number[];
+  paused?: boolean;
+  createdAt: string;
+  lastCheck?: string;
+  lastError?: string;
+  lastFoundAt?: string;
+  lastQueued?: string[];
+  available?: number;
+  downloaded?: number;
 }
 
 export interface Snapshot {
   version: string;
   jobs: JobView[];
+  watches?: WatchView[];
   kpauth: KPStatus;
   ffmpeg: FFmpegStatus;
   settings: Settings;
+  disk?: DiskUsage;
+  network?: NetworkInfo;
+  autostart?: AutostartStatus;
 }
 
 // ---------------------------------------------------------------------------
@@ -175,12 +220,92 @@ export interface KPUser {
   subscriptionEnd?: number;
 }
 
+export interface StreamSubtitle {
+  lang: string;
+  label: string;
+  url: string;
+}
+
 export interface StreamInfo {
   manifestUrl: string;
   playUrl: string; // same-origin signed proxy URL for hls.js
   title: string;
   resumeTime?: number; // saved playback position in seconds (0 = nothing to resume)
   duration?: number; // total runtime in seconds (0 = unknown)
+  imdbId?: string;
+  mediaId?: number;
+  subtitles?: StreamSubtitle[];
+}
+
+export interface SkipSegment {
+  start: number;
+  end: number;
+  source: string;
+}
+
+export interface SkipSegmentsResponse {
+  intro?: SkipSegment;
+  credits?: SkipSegment;
+  sources: Record<string, number>;
+  totalMs: number;
+}
+
+export interface TVChannelItem {
+  id: string;
+  name: string;
+  current?: string;
+  logo?: string;
+  playUrl?: string;
+  rawUrl?: string;
+}
+
+export interface ItemComment {
+  id: string | number;
+  depth: number;
+  deleted: boolean;
+  message: string;
+  created: number;
+  rating: string | number;
+  user: { name: string; avatar?: string };
+}
+
+export interface RAMStats {
+  imgUsedBytes: number;
+  imgMaxBytes: number;
+  imgEntries: number;
+  apiUsedBytes: number;
+  apiMaxBytes: number;
+  apiEntries: number;
+  activeMirror: string;
+  mirrors: string[];
+}
+
+export interface DeviceLocationOption {
+  id: string;
+  label: string;
+  location: string;
+  selected: boolean;
+}
+
+export interface DeviceInfoSnapshot {
+  deviceId: string;
+  title: string;
+  support4k: boolean;
+  supportHevc: boolean;
+  supportHdr: boolean;
+  supportSsl: boolean;
+  mixedPlaylist: boolean;
+  streamingTypeId: string;
+  locations: DeviceLocationOption[];
+}
+
+export interface SpeedtestResult {
+  loc: string;
+  ok: boolean;
+  mbps?: number;
+  ttfbMs?: number;
+  bytes?: number;
+  error?: string;
 }
 
 export interface DiscoverItem {
@@ -190,13 +315,28 @@ export interface DiscoverItem {
   originalTitle?: string;
   year: number;
   poster: string;
+  widePoster?: string;
   director?: string;
   rating: number;
   imdbRating: number;
   kinopoiskRating: number;
+  imdbId?: string;
+  kinopoiskId?: number;
+  quality?: number;
+  voice?: string;
+  ageRating?: number;
+  finished?: boolean;
+  inWatchlist?: boolean;
+  subscribed?: boolean;
+  trailerId?: string;
+  trailerUrl?: string;
   genres?: string[];
+  genreIds?: number[];
+  countryIds?: number[];
+  plot?: string;
   isSerial: boolean;
   subtitle?: string;
+  newCount?: number;
   watchedAt?: number;
   season?: number;
   episode?: number;
@@ -229,9 +369,13 @@ export interface AudioSpec {
 }
 
 export interface DiscoverEpisode {
+  id?: number;
   season: number;
   episode: number;
   title: string;
+  thumbnail?: string;
+  duration?: number;
+  watchedTime?: number;
   watched: boolean;
 }
 
@@ -294,6 +438,7 @@ export interface ItemsQuery {
 export interface RunRequest {
   url: string;
   outputPath: string;
+  workDir?: string;
   quality: string;
   container: string;
   proxy: string;
@@ -315,6 +460,12 @@ export interface StartRequest extends RunRequest {
   seedTitle: string;
   seedPoster: string;
   seedTitles: Record<string, string> | null;
+}
+
+export interface WatchRequest extends RunRequest {
+  seedTitle: string;
+  seedPoster: string;
+  watchSeasons?: number[];
 }
 
 export interface PreviewEpisode {
@@ -439,6 +590,11 @@ export interface DoctorReport {
   /** Repair/cleanup was asked for but refused: unfinished downloads use this folder. */
   repairBlocked?: boolean;
   issues: DoctorIssue[] | null;
+  workDir?: string;
+  workDirItems?: number;
+  workDirBytes?: number;
+  workDirRemoved?: number;
+  workDirBusy?: boolean;
   logs?: LogEntry[];
 }
 
@@ -598,6 +754,12 @@ function saveSettingsInOrder(settings: Settings): Promise<Settings> {
 export const api = {
   state: () => req<Snapshot>("GET", "/api/state"),
   ffmpeg: () => req<FFmpegStatus>("GET", "/api/ffmpeg"),
+  network: () => req<NetworkInfo>("GET", "/api/network"),
+  diskSpace: (path = "") =>
+    req<DiskUsage>("GET", `/api/system/disk${path ? `?path=${encodeURIComponent(path)}` : ""}`),
+  getAutostart: () => req<AutostartStatus>("GET", "/api/system/autostart"),
+  setAutostart: (enabled: boolean) =>
+    req<AutostartStatus>("PUT", "/api/system/autostart", { enabled }),
   deps: () => req<DepsView>("GET", "/api/deps"),
   // The server budgets these ten minutes on a detached context (a 40–80 MB
   // ffmpeg build or an app binary over a slow route): no client-side deadline,
@@ -639,13 +801,21 @@ export const api = {
   clearJobs: () => req<{ removed: number }>("POST", "/api/jobs/clear"),
   answerAudio: (id: string, indices: number[]) =>
     req<{ ok: boolean }>("POST", `/api/jobs/${id}/audio`, { indices }),
+  watches: () => req<WatchView[]>("GET", "/api/watches"),
+  followSeries: (r: Partial<WatchRequest>) => req<WatchView>("POST", "/api/watches", r),
+  unfollowSeries: (id: string) => req<{ ok: boolean }>("DELETE", `/api/watches/${encodeURIComponent(id)}`),
+  pauseWatch: (id: string, paused: boolean) =>
+    req<WatchView>("POST", `/api/watches/${encodeURIComponent(id)}/pause`, { paused }),
+  checkWatch: (id: string) =>
+    req<{ queued?: string[] }>("POST", `/api/watches/${encodeURIComponent(id)}/check`),
+  checkAllWatches: () => req<{ ok: boolean }>("POST", "/api/watches/check"),
   // The doctor runs on the request context with a 5-minute server budget; a
   // client-side abort would cancel a repair mid-run.
   doctor: (r: DoctorRequest) => req<DoctorReport>("POST", "/api/doctor", r, { timeoutMs: 0 }),
   library: () => req<LibraryResponse>("GET", "/api/library"),
   libraryDownloaded: (id: string, outputPath = "") =>
     req<DownloadedResponse>("GET", `/api/library/downloaded?id=${encodeURIComponent(id)}${outputPath ? `&outputPath=${encodeURIComponent(outputPath)}` : ""}`),
-  deleteLibrary: (dir: string) => req<{ deleted: boolean }>("POST", "/api/library/delete", { dir }),
+  deleteLibrary: (dir: string) => req<{ deleted: boolean; keptFiles?: number }>("POST", "/api/library/delete", { dir }),
   deleteLibraryEpisode: (dir: string, key: string) =>
     req<{ deleted: boolean }>("POST", "/api/library/delete-episode", { dir, key }),
   openPath: (path: string, reveal = false) => req<{ ok: boolean }>("POST", "/api/open", { path, reveal }),
@@ -710,6 +880,19 @@ export const api = {
   discoverBookmarks: () => req<{ items: DiscoverBookmark[] }>("GET", "/api/discover/bookmarks"),
   discoverBookmark: (id: string, page = 1) =>
     req<DiscoverPage>("GET", `/api/discover/bookmark?id=${encodeURIComponent(id)}&page=${page}`),
+  itemBookmarks: (id: string) =>
+    req<{ folders: DiscoverBookmark[]; memberIds: string[] }>(
+      "GET",
+      `/api/discover/item-bookmarks?id=${encodeURIComponent(id)}`,
+    ),
+  toggleBookmark: (id: string, folderId: string) =>
+    req<{ ok: boolean; exists: boolean }>("POST", "/api/discover/bookmarks/toggle", { id, folderId }),
+  toggleWatched: (id: string, season = 0, episode = 0) =>
+    req<{ ok: boolean; watched: boolean }>("POST", "/api/discover/watching/toggle", {
+      id,
+      season,
+      episode,
+    }),
   discoverGenres: (type?: string) =>
     req<{ items: NamedRef[] }>("GET", `/api/discover/genres${type ? `?type=${encodeURIComponent(type)}` : ""}`),
   discoverCountries: () => req<{ items: NamedRef[] }>("GET", "/api/discover/countries"),
@@ -723,6 +906,51 @@ export const api = {
     req<DiscoverDetail>("GET", `/api/discover/item?id=${encodeURIComponent(id)}`),
   discoverSimilar: (id: string) =>
     req<{ items: DiscoverItem[] }>("GET", `/api/discover/similar?id=${encodeURIComponent(id)}`),
+
+  // Skip markers, TV, comments, trailers, votes and device settings
+  skipSegments: (params: { imdb?: string; season: number; episode: number; duration?: number; mediaId?: number }) => {
+    const p = new URLSearchParams({
+      season: String(params.season),
+      episode: String(params.episode),
+    });
+    if (params.imdb) p.set("imdb", params.imdb);
+    if (params.duration) p.set("duration", String(Math.round(params.duration)));
+    if (params.mediaId) p.set("mediaId", String(params.mediaId));
+    return req<SkipSegmentsResponse>("GET", `/api/skip/segments?${p.toString()}`, undefined, { timeoutMs: 5000 });
+  },
+  discoverTV: () => req<{ items: TVChannelItem[] }>("GET", "/api/discover/tv"),
+  discoverComments: (id: string) =>
+    req<{ items: ItemComment[] }>("GET", `/api/discover/comments?id=${encodeURIComponent(id)}`),
+  discoverTrailer: (id: string, sid = "") =>
+    req<{ url: string; playUrl: string }>(
+      "GET",
+      `/api/discover/trailer?id=${encodeURIComponent(id)}${sid ? `&sid=${encodeURIComponent(sid)}` : ""}`,
+    ),
+  voteItem: (id: string, like: 0 | 1) =>
+    req<{ status: number; voted: boolean; total: number }>("POST", "/api/discover/vote", { id, like }),
+  toggleWatchlist: (id: string) =>
+    req<{ ok: boolean; watching: boolean }>("POST", "/api/discover/watchlist/toggle", { id }),
+  clearItemHistory: (id: string) =>
+    req<{ ok: boolean }>("POST", "/api/discover/history/clear", { id }),
+  discoverPerson: (role: "actor" | "director", name: string, page = 1) =>
+    req<DiscoverPage>(
+      "GET",
+      `/api/discover/person?role=${encodeURIComponent(role)}&name=${encodeURIComponent(name)}&page=${page}`,
+    ),
+  ramStats: () => req<RAMStats>("GET", "/api/discover/ramstats"),
+  clearRAMCache: () => req<{ ok: boolean }>("POST", "/api/discover/ramcache/clear"),
+  deviceInfo: () => req<DeviceInfoSnapshot>("GET", "/api/device/info"),
+  setDeviceServer: (locationId: string) =>
+    req<{ ok: boolean }>("POST", "/api/device/server", { locationId }),
+  speedtestProbe: (loc: string) =>
+    req<SpeedtestResult>("GET", `/api/speedtest/probe?loc=${encodeURIComponent(loc)}`, undefined, { timeoutMs: 10000 }),
+  openExternalPlayer: (playUrl: string, title = "", player = "auto") =>
+    req<{ ok: boolean; player: string }>("POST", "/api/player/external", { playUrl, title, player }),
+  saveScreenshot: (dataUrl: string, filename: string) =>
+    req<{ ok: boolean; path: string; dir: string; filename: string }>("POST", "/api/player/screenshot", {
+      dataUrl,
+      filename,
+    }),
 };
 
 export const imgURL = (u?: string) => (u ? `/api/img?u=${encodeURIComponent(u)}` : "");

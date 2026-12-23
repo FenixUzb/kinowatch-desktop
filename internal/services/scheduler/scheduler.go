@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
-	"github.com/ZioSHik/kinopub-gui/internal/lib/backoff"
-	"github.com/ZioSHik/kinopub-gui/internal/lib/ratelimit"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/backoff"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/ratelimit"
 )
 
 // Config holds the scheduler's tunable parameters.

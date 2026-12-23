@@ -5,7 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/fsutil"
 )
 
 // The real mismatch this whole lookup exists for: a card started from a search
@@ -247,5 +248,30 @@ func TestJobTempPathsRecognizeQualitySuffix(t *testing.T) {
 	got := jobTempPaths(dir, map[string]bool{"S01E02": true})
 	if len(got) != 1 || got[0] != path {
 		t.Fatalf("quality cache lost: %v", got)
+	}
+}
+
+// Clean naming adds the episode title to the file name and names movies after
+// the title, and the work folder is shared by every download.
+func TestJobTempPaths_CleanNamesAndSharedWorkFolder(t *testing.T) {
+	root, work := t.TempDir(), t.TempDir()
+	show, movie := filepath.Join(root, "Show"), filepath.Join(root, "Дюна (2021)")
+	seed := func(out, suffix string) string {
+		p := fsutil.WorkPath(work, out, suffix)
+		writeSized(t, filepath.Join(p, "seg_00000.ts"), 100)
+		return p
+	}
+	ep := seed(filepath.Join(show, "Season 01", "S01E01 - Pilot [1080p].mkv"), ".ts.hls-tmp")
+	film := seed(filepath.Join(movie, "Дюна (2021) [2160p].mkv"), ".ts.hls-tmp")
+	seed(filepath.Join(root, "Other", "Season 01", "S01E01 - Pilot [1080p].mkv"), ".ts.hls-tmp")
+	local := filepath.Join(movie, "Дюна (2021) [2160p].mkv.ts.hls-tmp")
+	writeSized(t, filepath.Join(local, "seg_00000.ts"), 100)
+
+	stems := map[string]bool{"S01E01": true}
+	if got := jobTempPathsIn(show, work, stems); len(got) != 1 || got[0] != ep {
+		t.Errorf("series leftovers = %v, want only %s", got, ep)
+	}
+	if got := jobTempPathsIn(movie, work, stems); len(got) != 2 || got[0] != local || got[1] != film {
+		t.Errorf("movie leftovers = %v", got)
 	}
 }

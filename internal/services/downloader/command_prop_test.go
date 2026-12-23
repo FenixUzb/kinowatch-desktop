@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
 
 	"pgregory.net/rapid"
 )
@@ -99,8 +99,8 @@ func genJob(numAudio, numSubs int) *rapid.Generator[domain.Job] {
 					Kind: kind,
 					URL:  url,
 				},
-				Video: domain.VideoTrack{Index: 0, Resolution: "1920x1080"},
-				Audio: audio,
+				Video:     domain.VideoTrack{Index: 0, Resolution: "1920x1080"},
+				Audio:     audio,
 				Subtitles: subs,
 			},
 			OutPath: "/output/S01E01.mkv",

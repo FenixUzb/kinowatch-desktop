@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
 )
 
 // newTestLimiter builds a limiter whose clock the test drives by hand, so the

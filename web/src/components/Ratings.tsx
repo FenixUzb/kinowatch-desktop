@@ -23,13 +23,13 @@ export function Ratings({ item, className }: { item: Pick<DiscoverItem, "rating"
       )}
       {item.kinopoiskRating > 0 && (
         <span className="inline-flex items-center gap-1">
-          <span className="rounded bg-orange-500/90 px-1 text-[8px] font-extrabold text-black">КП</span>
+          <span className="rounded-sm bg-orange-500/90 px-1 text-[8px] font-extrabold text-black">КП</span>
           <span className={rateColor(item.kinopoiskRating)}>{item.kinopoiskRating.toFixed(1)}</span>
         </span>
       )}
       {item.imdbRating > 0 && (
         <span className="inline-flex items-center gap-1">
-          <span className="rounded bg-yellow-400/90 px-1 text-[8px] font-extrabold text-black">IMDb</span>
+          <span className="rounded-sm bg-yellow-400/90 px-1 text-[8px] font-extrabold text-black">IMDb</span>
           <span className={rateColor(item.imdbRating)}>{item.imdbRating.toFixed(1)}</span>
         </span>
       )}

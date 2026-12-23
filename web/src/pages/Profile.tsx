@@ -87,7 +87,7 @@ function AccountCard({
       </div>
 
       {end && !Number.isNaN(end.getTime()) && (
-        <div className="flex items-center gap-2.5 border-t border-white/[0.06] pt-3 text-sm">
+        <div className="flex items-center gap-2.5 border-t border-white/6 pt-3 text-sm">
           <CalendarClock className="h-4 w-4 shrink-0 text-gold-400" />
           <span className="text-slate-400">{t("Subscription ends")}</span>
           <span className="ml-auto font-medium text-slate-300">{end.toLocaleDateString()}</span>

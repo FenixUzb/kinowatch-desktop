@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
 )
 
 func TestSplitShellArgs(t *testing.T) {
@@ -39,8 +39,11 @@ func TestDefaultSettings(t *testing.T) {
 	if s.Quality != "1080p" || s.Container != "mkv" {
 		t.Errorf("unexpected defaults: %+v", s)
 	}
-	if s.Verbosity != "normal" || s.Theme != "cinematic" {
+	if s.Verbosity != "normal" || s.Theme != "auto" {
 		t.Errorf("unexpected defaults: %+v", s)
+	}
+	if s.WatchIntervalMinutes != defaultWatchIntervalMinutes {
+		t.Errorf("unexpected default WatchIntervalMinutes: %d", s.WatchIntervalMinutes)
 	}
 }
 
@@ -125,7 +128,7 @@ func TestSettingsLoadMergesDefaults(t *testing.T) {
 		t.Errorf("Quality = %q, want 480p", got.Quality)
 	}
 	// Defaulted fields.
-	if got.Container != "mkv" || got.Verbosity != "normal" || got.Theme != "cinematic" {
+	if got.Container != "mkv" || got.Verbosity != "normal" || got.Theme != "auto" {
 		t.Errorf("defaults not merged: %+v", got)
 	}
 }

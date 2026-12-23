@@ -9,7 +9,7 @@ const LANGS: { id: Lang; label: string }[] = [
 export function LangSwitcher() {
   const { lang, setLang } = useI18n();
   return (
-    <div className="inline-flex items-center rounded-full border border-white/[0.08] bg-white/[0.02] p-0.5">
+    <div className="inline-flex items-center rounded-full border border-white/8 bg-white/2 p-0.5">
       {LANGS.map((l) => (
         <button
           key={l.id}

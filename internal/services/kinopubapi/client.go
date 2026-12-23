@@ -222,10 +222,10 @@ func (c *Client) refresh(ctx context.Context) error {
 		"refresh_token": {rt},
 	}, &out)
 	if err != nil {
-		// A non-JSON body (e.g. a Cloudflare/CDN HTML error page) on a 4xx
-		// means the server definitively rejected the request — treat it as a
-		// rejected refresh so the GUI can clear the dead session.
-		if status >= 400 && status < 500 {
+		// Only 400 and 401 say something about the token. Any other 4xx without
+		// JSON is a page put in the way by a provider or CDN: the session is
+		// fine, and dropping it would sign the user out for nothing.
+		if status == http.StatusBadRequest || status == http.StatusUnauthorized {
 			return fmt.Errorf("%w (HTTP %d): %v", ErrRefreshRejected, status, err)
 		}
 		return err
@@ -269,26 +269,28 @@ func (c *Client) setTokens(tk Tokens) {
 // error fields) even on 4xx, so we unmarshal the body regardless of status.
 // It returns the HTTP status code alongside any error (0 when no response was
 // received, e.g. on request-build or transport failure).
+//
+// A blocked official host is skipped in favour of its main mirror, but never once
+// the request may have been processed: exchanging a refresh token kills it.
 func (c *Client) oauth(ctx context.Context, path string, vals url.Values, out any) (int, error) {
-	reqURL := c.host + path + "?" + vals.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, nil)
-	if err != nil {
-		return 0, safeRequestError(err)
+	r := c.failover(ctx, authMirrors, true, func(ctx context.Context, host string) reply {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, host+path+"?"+vals.Encode(), nil)
+		if err != nil {
+			return reply{err: safeRequestError(err)}
+		}
+		req.Header.Set("Accept", "application/json")
+		return c.send(req, 1<<20)
+	})
+	if r.err != nil {
+		return 0, fmt.Errorf("kino.watch auth request: %w", r.err)
 	}
-	req.Header.Set("Accept", "application/json")
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return 0, fmt.Errorf("kino.watch auth request: %w", safeRequestError(err))
-	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if c.debug != nil {
-		c.debug(fmt.Sprintf("POST %s?%s -> HTTP %d (%d bytes)", path, grantOf(vals), resp.StatusCode, len(body)))
+		c.debug(fmt.Sprintf("POST %s?%s -> HTTP %d (%d bytes)", path, grantOf(vals), r.status, len(r.body)))
 	}
-	if jerr := json.Unmarshal(body, out); jerr != nil {
-		return resp.StatusCode, fmt.Errorf("kino.watch auth: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	if jerr := json.Unmarshal(r.body, out); jerr != nil {
+		return r.status, fmt.Errorf("kino.watch auth: HTTP %d: %s", r.status, snippet(r.body))
 	}
-	return resp.StatusCode, nil
+	return r.status, nil
 }
 
 // grantOf extracts the grant_type for debug logs (avoids logging the secret).
@@ -379,10 +381,16 @@ const apiRequestTimeout = 20 * time.Second
 // get performs an authenticated GET against /v1/<path> and decodes into out. A
 // 401 triggers a single token refresh + retry.
 func (c *Client) get(ctx context.Context, path string, q url.Values, out any) error {
-	return c.doGet(ctx, path, q, out, false)
+	return c.doGet(ctx, path, q, out, false, false)
 }
 
-func (c *Client) doGet(ctx context.Context, path string, q url.Values, out any, retried bool) error {
+// getOnce is get for endpoints that change something each time they are called
+// (toggles, votes): it is never repeated once a host may have handled it.
+func (c *Client) getOnce(ctx context.Context, path string, q url.Values, out any) error {
+	return c.doGet(ctx, path, q, out, true, false)
+}
+
+func (c *Client) doGet(ctx context.Context, path string, q url.Values, out any, once, retried bool) error {
 	token, err := c.ensureToken(ctx)
 	if err != nil {
 		return err
@@ -391,21 +399,21 @@ func (c *Client) doGet(ctx context.Context, path string, q url.Values, out any, 
 		q = url.Values{}
 	}
 	q.Set("access_token", token)
-	reqURL := c.host + "/v1/" + strings.TrimPrefix(path, "/")
-	if enc := q.Encode(); enc != "" {
-		reqURL += "?" + enc
+	query := "/v1/" + strings.TrimPrefix(path, "/") + "?" + q.Encode()
+	r := c.failover(ctx, len(apiMirrors), once, func(ctx context.Context, host string) reply {
+		return c.fetch(ctx, http.MethodGet, host+query, nil)
+	})
+	if r.err != nil {
+		return fmt.Errorf("kino.watch API %s: %w", path, r.err)
 	}
-	status, body, err := c.fetch(ctx, reqURL)
-	if err != nil {
-		return fmt.Errorf("kino.watch API %s: %w", path, err)
-	}
+	status, body := r.status, r.body
 
 	if status == http.StatusUnauthorized && !retried {
 		if rerr := c.refreshIfCurrent(ctx, token); rerr != nil {
 			return fmt.Errorf("kino.watch API %s: unauthorized: %w", path, rerr)
 		}
 		q.Del("access_token")
-		return c.doGet(ctx, path, q, out, true)
+		return c.doGet(ctx, path, q, out, once, true)
 	}
 	if status >= 400 {
 		return fmt.Errorf("kino.watch API %s: HTTP %d: %s", path, status, snippet(body))
@@ -416,24 +424,38 @@ func (c *Client) doGet(ctx context.Context, path string, q url.Values, out any, 
 	return nil
 }
 
-// fetch performs one bounded GET attempt and returns the status and body.
+// fetch performs one bounded request and returns the status and body.
 // apiRequestTimeout applies to this attempt alone; a caller that already set a
 // tighter deadline still wins (WithTimeout keeps the earlier one).
-func (c *Client) fetch(ctx context.Context, reqURL string) (int, []byte, error) {
+func (c *Client) fetch(ctx context.Context, method, reqURL string, form url.Values) reply {
 	ctx, cancel := context.WithTimeout(ctx, apiRequestTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
+	var payload io.Reader
+	if method == http.MethodPost {
+		payload = strings.NewReader(form.Encode())
+	}
+	req, err := http.NewRequestWithContext(ctx, method, reqURL, payload)
 	if err != nil {
-		return 0, nil, safeRequestError(err)
+		return reply{err: safeRequestError(err)}
 	}
 	req.Header.Set("Accept", "application/json")
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	return c.send(req, 16<<20)
+}
+
+func (c *Client) send(req *http.Request, limit int64) reply {
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return 0, nil, safeRequestError(err)
+		return reply{err: safeRequestError(err)}
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
-	return resp.StatusCode, body, nil
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit))
+	if err != nil {
+		return reply{err: safeRequestError(err)}
+	}
+	return reply{status: resp.StatusCode, body: body}
 }
 
 // net/http embeds the full request URL, including OAuth query parameters, in

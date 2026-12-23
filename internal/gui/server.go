@@ -18,22 +18,27 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
-	"github.com/ZioSHik/kinopub-gui/internal/services/kinopubapi"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/fsutil"
+	"github.com/FenixUzb/kinowatch-desktop/internal/services/kinopubapi"
 )
 
 // Server hosts the REST API, the SSE event stream and the embedded SPA.
 type Server struct {
-	version     string
-	static      fs.FS
-	hub         *Hub
-	mgr         *JobManager
-	createJobMu sync.Mutex // duplicate check and registration must be atomic
-	settings    *settingsStore
-	updater     *updateChecker
-	tools       *toolInstaller
-	restart     func() // set by main to re-exec the freshly installed binary
-	mux         *http.ServeMux
+	version      string
+	static       fs.FS
+	hub          *Hub
+	mgr          *JobManager
+	createJobMu  sync.Mutex // duplicate check and registration must be atomic
+	settings     *settingsStore
+	watches      *watchList
+	watchCheckMu sync.Mutex
+	watchSweepMu sync.Mutex
+	findNew      func(context.Context, Watch) ([]string, int, int, error)
+	updater      *updateChecker
+	tools        *toolInstaller
+	restart      func() // set by main to re-exec the freshly installed binary
+	mux          *http.ServeMux
 
 	// kino.watch official-API device login (background poll) state.
 	kpMu    sync.Mutex
@@ -77,6 +82,17 @@ type Server struct {
 	// API includes 2160p files. Enabled lazily on first catalog/stream use.
 	uhdMu sync.Mutex
 	uhdOK bool
+
+	// Local-network (phone/tablet Wi-Fi) access.
+	allowLAN atomic.Bool
+	lanMu    sync.Mutex
+	lanLn    net.Listener
+	lanSrv   *http.Server
+	lanPort  int
+
+	// In-RAM LRU caches for posters (256 MB) and kino.watch API JSON (64 MB).
+	imgCache *ramCache
+	apiCache *ramCache
 }
 
 // NewServer builds the HTTP handler. static is the embedded frontend (rooted at
@@ -92,10 +108,13 @@ func NewServer(version string, static fs.FS) *Server {
 		hub:      hub,
 		mgr:      newJobManager(hub),
 		settings: newSettingsStore(),
+		watches:  newWatchList(),
 		updater:  newUpdateChecker(version),
 		tools:    &toolInstaller{},
 		hlsKey:   randomKey(32),
-		hlsSem:   make(chan struct{}, 4),
+		hlsSem:   make(chan struct{}, 6),
+		imgCache: newRAMCache(256 << 20),
+		apiCache: newRAMCache(64 << 20),
 	}
 	// Teach the scheduler how to launch a job: resolve the single shared API
 	// client (nil when not signed in → run() fails the job with a clear message)
@@ -111,13 +130,45 @@ func NewServer(version string, static fs.FS) *Server {
 	// From here the limit tunes itself: one title at a time by default, a second
 	// lent out while the shared segment controller reports the pipe going unused.
 	s.mgr.startAdaptiveAdmission()
+	s.findNew = s.findNewEpisodes
+	s.mgr.onNotify = func(title, body string) {
+		if s.settings.get().DesktopNotifications {
+			sendDesktopNotification(title, body)
+		}
+	}
 	// Restore the persisted queue: downloads interrupted by a restart come back
 	// as paused cards (failed ones keep their error) with Resume/Retry working —
 	// the engine skips completed episodes and continues partial .hls-tmp segments.
 	s.mgr.attachStore(newJobStore())
 	s.routes()
+	if s.settings.get().AllowLAN {
+		s.syncLANListener(true)
+	}
 	return s
 }
+
+// SetAllowLAN turns local-network (Wi-Fi phone) access on or off.
+func (s *Server) SetAllowLAN(allow bool) { s.syncLANListener(allow) }
+
+// CloseAux stops any auxiliary listeners (such as the LAN listener) on shutdown.
+func (s *Server) CloseAux() { s.syncLANListener(false) }
+
+// StopDownloads pauses running downloads and waits for them to save what they
+// hold in memory. Call it before the process exits or restarts.
+func (s *Server) StopDownloads() { s.mgr.stopForExit(90 * time.Second) }
+
+// Tray helpers exposed to cmd/kinowatch-desktop.
+func (s *Server) OutputPath() string { return s.settings.get().OutputPath }
+func (s *Server) OpenOutputFolder() error {
+	p := s.settings.get().OutputPath
+	if p == "" {
+		return fmt.Errorf("output folder is not configured")
+	}
+	return openInOS(p, false)
+}
+func (s *Server) ActiveJobCount() int           { return s.mgr.activeCount() }
+func (s *Server) PauseOrResumeAll() (bool, int) { return s.mgr.pauseOrResumeAll() }
+func (s *Server) CheckAllWatchesAsync()         { go s.checkAllWatches(context.Background()) }
 
 // SetRestart registers a function the server calls to re-exec the process after
 // an in-place update has been installed.
@@ -132,7 +183,33 @@ func (s *Server) SetRestart(fn func()) { s.restart = fn }
 // localhost server from web pages: it rejects requests whose Host is not a
 // loopback address (defeating DNS-rebinding) and cross-origin requests carrying
 // a foreign Origin (defeating a malicious site's direct fetch to 127.0.0.1).
-func (s *Server) Handler() http.Handler { return guardLocalOnly(s.mux) }
+func (s *Server) Handler() http.Handler {
+	gzipped := withGzip(s.mux)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		allowLAN := s.allowLAN.Load()
+		hostOK := isLoopbackHost(r.Host) || (allowLAN && isLANHost(r.Host))
+		if !hostOK {
+			writeErr(w, http.StatusForbidden, "forbidden: this server only accepts local requests")
+			return
+		}
+		if origin := r.Header.Get("Origin"); origin != "" && !originAllowedFor(origin, r.Host, allowLAN) {
+			writeErr(w, http.StatusForbidden, "forbidden: cross-origin request")
+			return
+		}
+		gzipped.ServeHTTP(w, r)
+	})
+}
+
+func originAllowedFor(origin, host string, allowLAN bool) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	if u.Host == host || isLoopbackHost(u.Host) {
+		return true
+	}
+	return allowLAN && isLANHost(u.Host)
+}
 
 // guardLocalOnly wraps the mux with anti-rebinding / anti-CSRF checks suitable
 // for a loopback-only control server.
@@ -208,6 +285,9 @@ func (s *Server) routes() {
 	mux.HandleFunc("GET /api/discover/collection", s.handleDiscoverCollection)
 	mux.HandleFunc("GET /api/discover/bookmarks", s.handleDiscoverBookmarks)
 	mux.HandleFunc("GET /api/discover/bookmark", s.handleDiscoverBookmark)
+	mux.HandleFunc("GET /api/discover/item-bookmarks", s.handleDiscoverItemBookmarks)
+	mux.HandleFunc("POST /api/discover/bookmarks/toggle", s.handleDiscoverToggleBookmark)
+	mux.HandleFunc("POST /api/discover/watching/toggle", s.handleDiscoverToggleWatched)
 	mux.HandleFunc("GET /api/discover/genres", s.handleDiscoverGenres)
 	mux.HandleFunc("GET /api/discover/countries", s.handleDiscoverCountries)
 	mux.HandleFunc("GET /api/discover/history", s.handleDiscoverHistory)
@@ -217,9 +297,31 @@ func (s *Server) routes() {
 	mux.HandleFunc("GET /api/discover/stream", s.handleDiscoverStream)
 	mux.HandleFunc("POST /api/discover/marktime", s.handleDiscoverMarkTime)
 	mux.HandleFunc("GET /api/hls", s.handleHLSProxy)
+	mux.HandleFunc("GET /api/subtitle", s.handleSubtitleProxy)
 	mux.HandleFunc("POST /api/player/lease", s.handlePlaybackLease)
+	mux.HandleFunc("POST /api/player/external", s.handleExternalPlayer)
+	mux.HandleFunc("POST /api/player/screenshot", s.handleSaveScreenshot)
+
+	// Skip markers, TV, comments, trailers, votes, watchlist, people, RAM stats, speed test.
+	mux.HandleFunc("GET /api/skip/segments", s.handleSkipSegments)
+	mux.HandleFunc("GET /api/discover/tv", s.handleDiscoverTV)
+	mux.HandleFunc("GET /api/discover/comments", s.handleDiscoverComments)
+	mux.HandleFunc("GET /api/discover/trailer", s.handleDiscoverTrailer)
+	mux.HandleFunc("POST /api/discover/vote", s.handleDiscoverVote)
+	mux.HandleFunc("POST /api/discover/watchlist/toggle", s.handleDiscoverToggleWatchlist)
+	mux.HandleFunc("POST /api/discover/history/clear", s.handleDiscoverClearHistory)
+	mux.HandleFunc("GET /api/discover/person", s.handleDiscoverPerson)
+	mux.HandleFunc("GET /api/discover/ramstats", s.handleRAMStats)
+	mux.HandleFunc("POST /api/discover/ramcache/clear", s.handleRAMCacheClear)
+	mux.HandleFunc("GET /api/device/info", s.handleDeviceInfo)
+	mux.HandleFunc("POST /api/device/server", s.handleDeviceServer)
+	mux.HandleFunc("GET /api/speedtest/probe", s.handleSpeedtestProbe)
 
 	mux.HandleFunc("GET /api/ffmpeg", s.handleFFmpeg)
+	mux.HandleFunc("GET /api/network", s.handleNetwork)
+	mux.HandleFunc("GET /api/system/disk", s.handleDiskSpace)
+	mux.HandleFunc("GET /api/system/autostart", s.handleGetAutostart)
+	mux.HandleFunc("PUT /api/system/autostart", s.handlePutAutostart)
 
 	mux.HandleFunc("GET /api/deps", s.handleDeps)
 	mux.HandleFunc("POST /api/deps/install", s.handleDepsInstall)
@@ -250,6 +352,13 @@ func (s *Server) routes() {
 	mux.HandleFunc("POST /api/jobs/{id}/resume-episode", s.handleResumeEpisode)
 	mux.HandleFunc("POST /api/jobs/{id}/audio", s.handleAudioAnswer)
 
+	mux.HandleFunc("GET /api/watches", s.handleListWatches)
+	mux.HandleFunc("POST /api/watches", s.handleCreateWatch)
+	mux.HandleFunc("POST /api/watches/check", s.handleCheckAllWatches)
+	mux.HandleFunc("DELETE /api/watches/{id}", s.handleDeleteWatch)
+	mux.HandleFunc("POST /api/watches/{id}/pause", s.handlePauseWatch)
+	mux.HandleFunc("POST /api/watches/{id}/check", s.handleCheckWatch)
+
 	mux.HandleFunc("POST /api/doctor", s.handleDoctor)
 	mux.HandleFunc("GET /api/library", s.handleLibrary)
 	mux.HandleFunc("GET /api/library/downloaded", s.handleLibraryDownloaded)
@@ -270,13 +379,23 @@ func (s *Server) routes() {
 // ---------------------------------------------------------------------------
 
 func (s *Server) snapshot() map[string]any {
-	return map[string]any{
-		"version":  s.version,
-		"jobs":     s.mgr.list(),
-		"kpauth":   s.kpStatus(),
-		"ffmpeg":   ffmpegStatus(),
-		"settings": s.settings.get(),
+	cur := s.settings.get()
+	snap := map[string]any{
+		"version":   s.version,
+		"jobs":      s.mgr.list(),
+		"watches":   s.watches.list(),
+		"kpauth":    s.kpStatus(),
+		"ffmpeg":    ffmpegStatus(),
+		"settings":  cur,
+		"network":   s.networkInfo(),
+		"autostart": map[string]bool{"supported": AutostartSupported(), "enabled": AutostartEnabled()},
 	}
+	if cur.OutputPath != "" {
+		if du, err := fsutil.DiskSpace(cur.OutputPath); err == nil {
+			snap["disk"] = du
+		}
+	}
+	return snap
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -359,6 +478,47 @@ func (s *Server) handleFFmpeg(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, ffmpegStatus())
 }
 
+func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.networkInfo())
+}
+
+func (s *Server) handleDiskSpace(w http.ResponseWriter, r *http.Request) {
+	p := strings.TrimSpace(r.URL.Query().Get("path"))
+	if p == "" {
+		p = s.settings.get().OutputPath
+	}
+	du, err := fsutil.DiskSpace(p)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, du)
+}
+
+func (s *Server) handleGetAutostart(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]bool{
+		"supported": AutostartSupported(),
+		"enabled":   AutostartEnabled(),
+	})
+}
+
+func (s *Server) handlePutAutostart(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := decodeJSON(w, r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := SetAutostart(body.Enabled); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	st := map[string]bool{"supported": AutostartSupported(), "enabled": AutostartEnabled()}
+	s.hub.broadcast(Event{Type: "autostart", Data: st})
+	writeJSON(w, http.StatusOK, st)
+}
+
 func (s *Server) handleDeps(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, depsView())
 }
@@ -429,7 +589,14 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.invalidateKPClient() // proxy may have changed → rebuild the client
+	s.syncLANListener(saved.AllowLAN)
 	s.hub.broadcast(Event{Type: "settings", Data: saved})
+	s.hub.broadcast(Event{Type: "network", Data: s.networkInfo()})
+	if saved.OutputPath != "" {
+		if du, err := fsutil.DiskSpace(saved.OutputPath); err == nil {
+			s.hub.broadcast(Event{Type: "disk", Data: du})
+		}
+	}
 	writeJSON(w, http.StatusOK, saved)
 }
 
@@ -474,11 +641,20 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// Apply install-wide download preferences from settings.
+	curSettings := s.settings.get()
+	if req.WorkDir == "" {
+		req.WorkDir = curSettings.WorkDir
+	}
 	cfg, err := buildRunConfig(req.RunRequest)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	cfg.RamBuffer = curSettings.RamBuffer
+	cfg.RamBufferLimitMB = curSettings.RamBufferLimitMB
+	cfg.CleanNaming = curSettings.CleanNaming
+	cfg.ExternalSubtitles = curSettings.ExternalSubtitles
 	if cfg.InputURL == "" {
 		writeErr(w, http.StatusBadRequest, "a kino.watch URL is required")
 		return
@@ -849,6 +1025,8 @@ func (s *Server) handleDoctor(w http.ResponseWriter, r *http.Request) {
 	if req.OutputDir == "" {
 		req.OutputDir = s.settings.get().OutputPath
 	}
+	req.WorkDir = s.settings.get().WorkDir
+	req.WorkDirBusy = s.mgr.hasActiveJobs()
 	report, err := runDoctor(r.Context(), req, s.mgr.liveOutputPaths())
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -917,11 +1095,21 @@ func (s *Server) handleDeleteLibrary(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "dir is required")
 		return
 	}
-	if err := deleteLibrarySeries(body.Dir, s.libraryDirs()); err != nil {
+	// Read before deleting: afterwards nothing says which title this was.
+	series, known := readLibraryState(filepath.Join(body.Dir, stateFileName))
+	kept, err := deleteLibrarySeries(body.Dir, s.libraryDirs())
+	if err != nil {
 		writeErr(w, http.StatusForbidden, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+	if known {
+		keys := make([]string, 0, len(series.Episodes))
+		for _, ep := range series.Episodes {
+			keys = append(keys, ep.Key)
+		}
+		s.skipDeleted(series, keys)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "keptFiles": kept})
 }
 
 func (s *Server) handleDeleteLibraryEpisode(w http.ResponseWriter, r *http.Request) {
@@ -937,9 +1125,13 @@ func (s *Server) handleDeleteLibraryEpisode(w http.ResponseWriter, r *http.Reque
 		writeErr(w, http.StatusBadRequest, "dir and key are required")
 		return
 	}
+	series, known := readLibraryState(filepath.Join(body.Dir, stateFileName))
 	if err := deleteLibraryEpisode(body.Dir, body.Key, s.libraryDirs()); err != nil {
 		writeErr(w, http.StatusForbidden, err.Error())
 		return
+	}
+	if known {
+		s.skipDeleted(series, []string{body.Key})
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
@@ -1031,7 +1223,7 @@ func (s *Server) handleFS(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleImage(w http.ResponseWriter, r *http.Request) {
-	proxyImage(w, r, r.URL.Query().Get("u"))
+	proxyImageCached(w, r, r.URL.Query().Get("u"), s.imgCache)
 }
 
 // ---------------------------------------------------------------------------

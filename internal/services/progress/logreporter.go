@@ -3,7 +3,7 @@ package progress
 import (
 	"sync"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
 )
 
 // LogReporter is a non-interactive fallback that emits discrete log records

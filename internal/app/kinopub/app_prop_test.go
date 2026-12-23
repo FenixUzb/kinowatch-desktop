@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
 
 	"pgregory.net/rapid"
 )

@@ -48,7 +48,7 @@ func TestIsDevBuild(t *testing.T) {
 
 func TestAssetNameForPlatform(t *testing.T) {
 	got := assetName()
-	want := fmt.Sprintf("kinopub-gui-%s-%s", runtime.GOOS, runtime.GOARCH)
+	want := fmt.Sprintf("kinowatch-desktop-%s-%s", runtime.GOOS, runtime.GOARCH)
 	if runtime.GOOS == "windows" {
 		want += ".exe"
 	}
@@ -105,8 +105,8 @@ func TestDownloadTo_RespectsByteCap(t *testing.T) {
 
 func TestFetchChecksum(t *testing.T) {
 	body := strings.Join([]string{
-		"abc123  kinopub-gui-linux-amd64",
-		"def456  kinopub-gui-darwin-arm64",
+		"abc123  kinowatch-desktop-linux-amd64",
+		"def456  kinowatch-desktop-darwin-arm64",
 		"# a comment line with too few fields",
 		"",
 	}, "\n")
@@ -115,7 +115,7 @@ func TestFetchChecksum(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	got, err := fetchChecksum(context.Background(), ts.Client(), ts.URL, "kinopub-gui-darwin-arm64")
+	got, err := fetchChecksum(context.Background(), ts.Client(), ts.URL, "kinowatch-desktop-darwin-arm64")
 	if err != nil {
 		t.Fatalf("fetchChecksum: %v", err)
 	}
@@ -123,7 +123,7 @@ func TestFetchChecksum(t *testing.T) {
 		t.Errorf("checksum = %q, want def456", got)
 	}
 	// A name not listed returns "".
-	got, err = fetchChecksum(context.Background(), ts.Client(), ts.URL, "kinopub-gui-windows-amd64.exe")
+	got, err = fetchChecksum(context.Background(), ts.Client(), ts.URL, "kinowatch-desktop-windows-amd64.exe")
 	if err != nil {
 		t.Fatalf("fetchChecksum: %v", err)
 	}
@@ -134,12 +134,12 @@ func TestFetchChecksum(t *testing.T) {
 
 func TestFetchChecksum_MatchesByBasename(t *testing.T) {
 	// The recorded path may include a directory prefix; matching is by basename.
-	body := "deadbeef  dist/kinopub-gui-linux-amd64\n"
+	body := "deadbeef  dist/kinowatch-desktop-linux-amd64\n"
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, body)
 	}))
 	defer ts.Close()
-	got, err := fetchChecksum(context.Background(), ts.Client(), ts.URL, "kinopub-gui-linux-amd64")
+	got, err := fetchChecksum(context.Background(), ts.Client(), ts.URL, "kinowatch-desktop-linux-amd64")
 	if err != nil {
 		t.Fatalf("fetchChecksum: %v", err)
 	}

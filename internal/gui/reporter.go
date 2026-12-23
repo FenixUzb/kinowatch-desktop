@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
 )
 
 // errText renders an engine error for the UI. A download stopped by the user

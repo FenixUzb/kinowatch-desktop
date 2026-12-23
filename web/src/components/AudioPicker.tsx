@@ -74,11 +74,11 @@ export function AudioPicker({ audios, selected, onToggle, compact = false }: {
           aria-pressed={on}
           title={audio.label}
           className={clsx(
-            "flex min-w-0 items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-400/60",
-            on ? "border-gold-500/35 bg-gold-500/[0.08] text-gold-200" : "border-transparent bg-white/[0.025] text-slate-300 hover:bg-white/[0.06]",
+            "flex min-w-0 items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-gold-400/60",
+            on ? "border-gold-500/35 bg-gold-500/8 text-gold-200" : "border-transparent bg-white/2.5 text-slate-300 hover:bg-white/6",
           )}
         >
-          <span aria-hidden="true" className={clsx("flex h-4 w-4 shrink-0 items-center justify-center rounded border", on ? "border-gold-400 bg-gold-400 text-ink-950" : "border-slate-600")}>
+          <span aria-hidden="true" className={clsx("flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border", on ? "border-gold-400 bg-gold-400 text-ink-950" : "border-slate-600")}>
             {on && <Check className="h-3 w-3" strokeWidth={3} />}
           </span>
           <span className="min-w-0">
@@ -110,7 +110,7 @@ export function AudioPicker({ audios, selected, onToggle, compact = false }: {
                     "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition",
                     on
                       ? "border-gold-500/50 bg-gold-500/[0.14] text-gold-200"
-                      : "border-white/[0.08] bg-white/[0.02] text-slate-400 hover:border-white/20 hover:text-slate-200",
+                      : "border-white/8 bg-white/2 text-slate-400 hover:border-white/20 hover:text-slate-200",
                   )}
                 >
                   {on && <Check className="h-3 w-3 shrink-0" strokeWidth={3} />}

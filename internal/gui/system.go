@@ -16,7 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ZioSHik/kinopub-gui/internal/lib/httpx"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/httpx"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/procutil"
 )
 
 // FFmpegStatus reports availability of ffmpeg/ffprobe.
@@ -45,7 +46,9 @@ func ffmpegStatus() FFmpegStatus {
 func binaryVersion(path string) string {
 	ctx, cancel := contextWithTimeout(3 * time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, path, "-version").Output()
+	cmd := exec.CommandContext(ctx, path, "-version")
+	procutil.HideWindow(cmd)
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}
@@ -147,10 +150,25 @@ func openInOS(path string, reveal bool) error {
 // the target host is kino.watch itself — never to arbitrary CDN/third-party hosts.
 // The hotlink Referer is harmless and sent to all hosts so CDN posters load.
 func proxyImage(w http.ResponseWriter, r *http.Request, rawURL string) {
+	proxyImageCached(w, r, rawURL, nil)
+}
+
+func proxyImageCached(w http.ResponseWriter, r *http.Request, rawURL string, cache *ramCache) {
 	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
 		writeErr(w, http.StatusBadRequest, "invalid image url")
 		return
+	}
+	cacheKey := u.String()
+	if cache != nil {
+		if data, ct, ok := cache.get(cacheKey); ok {
+			w.Header().Set("Content-Type", ct)
+			w.Header().Set("Cache-Control", "public, max-age=86400")
+			w.Header().Set("X-Cache", "HIT")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(data)
+			return
+		}
 	}
 
 	headers := map[string]string{"Referer": "https://kino.watch/"}
@@ -158,7 +176,7 @@ func proxyImage(w http.ResponseWriter, r *http.Request, rawURL string) {
 
 	ctx, cancel := contextWithTimeout(15 * time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cacheKey, nil)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -184,9 +202,19 @@ func proxyImage(w http.ResponseWriter, r *http.Request, rawURL string) {
 	if ct == "" || !strings.HasPrefix(ct, "image/") {
 		ct = "image/jpeg"
 	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	if cache != nil && len(data) <= 4<<20 {
+		cache.set(cacheKey, data, ct, 24*time.Hour)
+	}
 	w.Header().Set("Content-Type", ct)
 	w.Header().Set("Cache-Control", "public, max-age=86400")
-	_, _ = io.Copy(w, io.LimitReader(resp.Body, 16<<20))
+	w.Header().Set("X-Cache", "MISS")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
 }
 
 // isKinoPubHost reports whether host belongs to the site — kino.watch or the

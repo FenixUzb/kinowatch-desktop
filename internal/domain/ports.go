@@ -224,6 +224,12 @@ type HLSDownloadResult struct {
 	// TempDir is the directory holding the intermediate files; the caller
 	// should remove it after remuxing.
 	TempDir string
+	// Keep, when set, moves segments still held in RAM to TempDir. Call it before
+	// Cleanup when muxing did not succeed, so a retry need not download them again.
+	Keep func() `json:"-"`
+	// Cleanup, when set, releases the streams and memory behind the paths above.
+	// It must run before TempDir is removed and may be called more than once.
+	Cleanup func() `json:"-"`
 }
 
 // HLSCover is an existing embedded picture, copied without re-encoding.
@@ -261,6 +267,7 @@ type PageScraper interface {
 type PagePlaylist struct {
 	ItemID            int
 	Title             string
+	Year              int
 	Poster            string
 	Type              string   // kino.watch item type: movie, serial, documovie, …
 	Genres            []string // genre titles

@@ -22,16 +22,16 @@ describe("parseHash", () => {
     expect(parseHash("#/queue")).toEqual({ page: "queue" });
   });
 
-  it("empty / root resolves to discover", () => {
-    expect(parseHash("")).toEqual({ page: "discover" });
-    expect(parseHash("#")).toEqual({ page: "discover" });
-    expect(parseHash("#/")).toEqual({ page: "discover" });
-    expect(parseHash("/")).toEqual({ page: "discover" });
+  it("empty / root resolves to home", () => {
+    expect(parseHash("")).toEqual({ page: "home" });
+    expect(parseHash("#")).toEqual({ page: "home" });
+    expect(parseHash("#/")).toEqual({ page: "home" });
+    expect(parseHash("/")).toEqual({ page: "home" });
   });
 
-  it("unknown page falls back to discover", () => {
-    expect(parseHash("#/bogus")).toEqual({ page: "discover" });
-    expect(parseHash("#nope/c/1")).toEqual({ page: "discover", collectionId: "1" });
+  it("unknown page falls back to home", () => {
+    expect(parseHash("#/bogus")).toEqual({ page: "home" });
+    expect(parseHash("#nope/c/1")).toEqual({ page: "home", collectionId: "1" });
   });
 
   it("parses collection / bookmark / item segments", () => {
@@ -122,6 +122,9 @@ describe("buildHash", () => {
 
 describe("buildHash <-> parseHash round-trips", () => {
   const routes: Route[] = [
+    { page: "home" },
+    { page: "home", itemId: "7" },
+    { page: "tv" },
     { page: "discover" },
     { page: "queue" },
     { page: "discover", collectionId: "678" },
@@ -144,8 +147,10 @@ describe("buildHash <-> parseHash round-trips", () => {
 describe("PAGES", () => {
   it("contains the documented set", () => {
     expect(PAGES).toEqual([
+      "home",
       "tops",
       "discover",
+      "tv",
       "download",
       "queue",
       "library",

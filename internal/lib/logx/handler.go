@@ -5,8 +5,8 @@ import (
 	"io"
 	"strings"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
-	"github.com/ZioSHik/kinopub-gui/internal/lib/termx"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/termx"
 )
 
 // ---------------------------------------------------------------------------

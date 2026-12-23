@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ZioSHik/kinopub-gui/internal/domain"
-	"github.com/ZioSHik/kinopub-gui/internal/lib/fsutil"
+	"github.com/FenixUzb/kinowatch-desktop/internal/domain"
+	"github.com/FenixUzb/kinowatch-desktop/internal/lib/fsutil"
 )
 
 // engine orchestrates the download workflow using injected dependencies.
@@ -193,7 +193,17 @@ func (e *engine) runHLS(ctx context.Context, cfg domain.RunConfig) (domain.RunRe
 	// 5b. Download series poster for embedding as cover art.
 	var posterPath string
 	if playlist.Poster != "" {
-		if p, perr := e.downloadPoster(ctx, playlist.Poster, seriesDir); perr == nil {
+		var (
+			p    string
+			perr error
+		)
+		if cfg.WorkDir != "" && fsutil.EnsureWorkDir(cfg.WorkDir) == nil {
+			name := fmt.Sprintf(".poster-%s.jpg", fsutil.SanitizeComponent(string(series.ID), "cover"))
+			p, perr = e.downloadPosterAt(ctx, playlist.Poster, filepath.Join(cfg.WorkDir, name))
+		} else {
+			p, perr = e.downloadPoster(ctx, playlist.Poster, seriesDir)
+		}
+		if perr == nil {
 			posterPath = p
 			defer os.Remove(posterPath)
 		} else {
@@ -281,10 +291,10 @@ func (e *engine) runHLS(ctx context.Context, cfg domain.RunConfig) (domain.RunRe
 	// pointing at them. (A PAUSE is the opposite: there the data is the point.)
 	dropCanceledTemp := func(ep domain.Episode) {
 		if outPath, err := e.deps.OutputLayout.EpisodePath(cfg.OutputPath, series, ep); err == nil {
-			os.RemoveAll(outPath + ".ts.hls-tmp")
+			os.RemoveAll(workTSPath(cfg, outPath) + ".hls-tmp")
 		}
 		if existing, ok := matchingCompletedVideo(state, ep.Key, cfg); ok {
-			os.RemoveAll(existing.Path + ".ts.hls-tmp")
+			os.RemoveAll(workTSPath(cfg, existing.Path) + ".hls-tmp")
 		}
 	}
 	// epInfo lets the live-retry control reconstruct a pending unit for any
@@ -996,10 +1006,13 @@ func (e *engine) attemptHLSEpisode(
 	if err := e.deps.OutputLayout.EnsureDirs(outPath); err != nil {
 		return epFatal, fmt.Errorf("create directory: %w", err)
 	}
+	if err := fsutil.EnsureWorkDir(cfg.WorkDir); err != nil {
+		return epFatal, err
+	}
 
 	e.deps.ProgressReporter.EpisodeStarted(ep.Key)
 
-	tsPath := outPath + ".ts"
+	tsPath := workTSPath(cfg, outPath)
 	var hlsResult *domain.HLSDownloadResult
 	var dlErr error
 	if augment {
@@ -1023,12 +1036,28 @@ func (e *engine) attemptHLSEpisode(
 		return epFatal, dlErr
 	}
 
+	muxed := false
+	defer func() {
+		if !muxed && hlsResult.Keep != nil {
+			hlsResult.Keep()
+		}
+		if hlsResult.Cleanup != nil {
+			hlsResult.Cleanup()
+		}
+	}()
+
 	if !augment && len(ep.Subtitles) > 0 && len(hlsResult.SubtitleTracks) == 0 {
 		subtitles, ok := e.deps.HLSDownloader.(domain.SubtitleDownloader)
 		if !ok {
 			return epFatal, fmt.Errorf("downloader does not support external subtitles")
 		}
-		tracks, err := subtitles.DownloadSubtitles(ctx, ep.Subtitles, hlsResult.TempDir)
+		subDir := hlsResult.TempDir
+		if subDir == "" {
+			subDir = workTSPath(cfg, outPath) + ".hls-tmp"
+			_ = os.MkdirAll(subDir, 0755)
+			hlsResult.TempDir = subDir
+		}
+		tracks, err := subtitles.DownloadSubtitles(ctx, ep.Subtitles, subDir)
 		if err != nil {
 			if ctx.Err() != nil || isTransientDownloadError(err) {
 				return epRetryable, err
@@ -1059,6 +1088,7 @@ func (e *engine) attemptHLSEpisode(
 	muxJob := domain.Job{
 		Episode:     ep,
 		OutPath:     outPath,
+		WorkDir:     cfg.WorkDir,
 		PosterPath:  posterPath,
 		SeriesTitle: series.Title,
 	}
@@ -1083,8 +1113,17 @@ func (e *engine) attemptHLSEpisode(
 		return epFatal, remuxErr
 	}
 
+	// Optionally export sidecar .srt subtitle files beside the video for TVs/DLNA.
+	if cfg.ExternalSubtitles && len(hlsResult.SubtitleTracks) > 0 {
+		exportSidecarSubtitles(outPath, hlsResult.SubtitleTracks, log)
+	}
+
 	// Only a successful mux makes the source fragments expendable. A pause,
 	// crash or ffmpeg error must not turn Retry into another full download.
+	muxed = true
+	if hlsResult.Cleanup != nil {
+		hlsResult.Cleanup() // lets go of the segment files about to be removed
+	}
 	if hlsResult.TempDir != "" {
 		os.RemoveAll(hlsResult.TempDir)
 	}
@@ -1266,6 +1305,8 @@ func (e *engine) buildSeriesFromPlaylist(playlist *domain.PagePlaylist, cfg doma
 	series := domain.Series{
 		ID:        domain.SeriesID(fmt.Sprintf("%d", playlist.ItemID)),
 		Title:     playlist.Title,
+		Type:      playlist.Type,
+		Year:      playlist.Year,
 		PosterURL: playlist.Poster,
 	}
 
@@ -1407,6 +1448,13 @@ func (d *downloadExecutor) Execute(ctx context.Context, job domain.Job) error {
 	return d.downloader.Download(ctx, job, d.reporter)
 }
 
+// workTSPath is where the joined HLS stream (and, derived from it, the segment
+// directory) lives for an episode: next to the output file by default, or in
+// the configured work folder.
+func workTSPath(cfg domain.RunConfig, outPath string) string {
+	return fsutil.WorkPath(cfg.WorkDir, outPath, ".ts")
+}
+
 // seriesDirPath computes the series download directory path using the same
 // sanitization logic as OutputLayout. This is used to place the state file
 // inside the series folder.
@@ -1425,6 +1473,10 @@ func (e *engine) seriesDirPath(root string, series domain.Series) string {
 // Returns the path to the downloaded file, or an error if the download fails.
 // The caller is responsible for removing the file when done.
 func (e *engine) downloadPoster(ctx context.Context, posterURL, outputDir string) (string, error) {
+	return e.downloadPosterAt(ctx, posterURL, filepath.Join(outputDir, ".poster-cover.jpg"))
+}
+
+func (e *engine) downloadPosterAt(ctx context.Context, posterURL, posterPath string) (string, error) {
 	client := e.deps.ProxyProvider.HTTPClient()
 
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -1445,8 +1497,6 @@ func (e *engine) downloadPoster(ctx context.Context, posterURL, outputDir string
 		return "", fmt.Errorf("poster download: HTTP %d", resp.StatusCode)
 	}
 
-	// Write to a temp file in the output directory.
-	posterPath := filepath.Join(outputDir, ".poster-cover.jpg")
 	f, err := os.Create(posterPath)
 	if err != nil {
 		return "", fmt.Errorf("poster create file: %w", err)
@@ -1471,6 +1521,89 @@ func qualityFilename(q domain.Quality) string {
 		return "optimal"
 	}
 	return string(q)
+}
+
+// exportSidecarSubtitles copies downloaded subtitles next to the finished video
+// file as .srt (converting WebVTT to SRT when needed) so Smart TVs and DLNA
+// players pick them up automatically.
+func exportSidecarSubtitles(videoPath string, tracks []domain.HLSSubtitleTrack, log domain.Logger) {
+	base := strings.TrimSuffix(videoPath, filepath.Ext(videoPath))
+	used := make(map[string]int)
+	for i, sub := range tracks {
+		if sub.Path == "" {
+			continue
+		}
+		raw, err := os.ReadFile(sub.Path)
+		if err != nil || len(raw) == 0 {
+			continue
+		}
+		tag := strings.ToLower(strings.TrimSpace(sub.Language))
+		if tag == "" {
+			tag = fsutil.SanitizeComponent(sub.Name, fmt.Sprintf("sub%d", i+1))
+		}
+		used[tag]++
+		suffix := tag
+		if used[tag] > 1 {
+			suffix = fmt.Sprintf("%s.%d", tag, used[tag])
+		}
+		content := raw
+		if strings.EqualFold(filepath.Ext(sub.Path), ".vtt") || strings.HasPrefix(strings.TrimSpace(string(raw)), "WEBVTT") {
+			content = []byte(webVTTToSRT(string(raw)))
+		}
+		dst := fmt.Sprintf("%s.%s.srt", base, suffix)
+		if err := os.WriteFile(dst, content, 0644); err != nil {
+			log.Debug("failed to write sidecar subtitle", domain.F("path", dst), domain.F("error", err.Error()))
+		}
+	}
+}
+
+func webVTTToSRT(vtt string) string {
+	text := strings.TrimPrefix(strings.ReplaceAll(vtt, "\r\n", "\n"), "\ufeff")
+	blocks := strings.Split(text, "\n\n")
+	var out strings.Builder
+	idx := 0
+	for _, block := range blocks {
+		lines := strings.Split(strings.TrimSpace(block), "\n")
+		if len(lines) == 0 {
+			continue
+		}
+		head := strings.TrimSpace(lines[0])
+		if strings.HasPrefix(head, "WEBVTT") || strings.HasPrefix(head, "NOTE") || strings.HasPrefix(head, "STYLE") {
+			continue
+		}
+		timeLine := -1
+		for i, line := range lines {
+			if strings.Contains(line, "-->") {
+				timeLine = i
+				break
+			}
+		}
+		if timeLine < 0 {
+			continue
+		}
+		timing := strings.ReplaceAll(lines[timeLine], ".", ",")
+		// Strip trailing WebVTT cue settings (position/align) after end timestamp.
+		fields := strings.Fields(timing)
+		if len(fields) >= 3 && fields[1] == "-->" {
+			start, end := padSRTTime(fields[0]), padSRTTime(fields[2])
+			timing = start + " --> " + end
+		}
+		cueLines := lines[timeLine+1:]
+		if len(cueLines) == 0 {
+			continue
+		}
+		idx++
+		fmt.Fprintf(&out, "%d\n%s\n%s\n\n", idx, timing, strings.Join(cueLines, "\n"))
+	}
+	return out.String()
+}
+
+func padSRTTime(ts string) string {
+	// WebVTT allows MM:SS,mmm while SRT requires HH:MM:SS,mmm.
+	if strings.Count(ts, ":") == 1 {
+		return "00:" + ts
+	}
+	return ts
 }
 
 func matchingCompletedVideo(state domain.DownloadState, key domain.EpisodeKey, cfg domain.RunConfig) (domain.CompletedRec, bool) {

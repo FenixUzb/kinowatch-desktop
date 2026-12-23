@@ -87,7 +87,7 @@ describe("eta", () => {
     expect(eta(3660)).toBe("1h 1m");
   });
 
-  it("carries rounded seconds into the next minute or hour", () => {
+  it("carries rounded-sm seconds into the next minute or hour", () => {
     expect(eta(59.7)).toBe("1m 0s");
     expect(eta(119.7)).toBe("2m 0s");
     expect(eta(3599.7)).toBe("1h 0m");

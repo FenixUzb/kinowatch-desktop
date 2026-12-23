@@ -10,15 +10,21 @@ import {
 import {
   api,
   isNavigationAbort,
+  type AutostartStatus,
+  type DiskUsage,
   type FFmpegStatus,
   type JobView,
   type KPStatus,
   type KPUser,
+  type NetworkInfo,
   type Settings,
   type Snapshot,
   type UpdateStatus,
+  type WatchView,
 } from "./api";
 import { translate } from "./i18n";
+import { clearAllRAMCaches } from "./lib/ramCache";
+import { applyTheme, normalizeTheme, type Theme } from "./theme";
 
 export interface Toast {
   id: number;
@@ -36,16 +42,22 @@ interface AppContextValue {
   ready: boolean;
   version: string;
   jobs: JobView[];
+  watches: WatchView[];
   kpauth: KPStatus;
   kpUser: KPUser | null;
   kpUserError: boolean;
   ffmpeg: FFmpegStatus;
   settings: Settings;
   settingsLoaded: boolean;
+  disk?: DiskUsage | null;
+  network?: NetworkInfo;
+  autostart?: AutostartStatus;
+  setAutostart?: (enabled: boolean) => Promise<void>;
   update: UpdateStatus | null;
   refreshUpdate: (force?: boolean) => Promise<void>;
   ffmpegInstall: { supported: boolean; source?: string };
   setSettingsLocal: (s: Settings) => void;
+  saveTheme: (theme: Theme) => Promise<void>;
   setKpAuthLocal: (a: KPStatus) => void;
   refresh: () => void;
   toasts: Toast[];
@@ -57,13 +69,23 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 const emptyKpAuth: KPStatus = { loggedIn: false, pending: false };
 const emptyFFmpeg: FFmpegStatus = { ffmpegFound: false, ffprobeFound: false };
+const emptyNetwork: NetworkInfo = { allowLan: false, urls: [] };
+const emptyAutostart: AutostartStatus = { supported: false, enabled: false };
 const emptySettings: Settings = {
   outputPath: "",
+  workDir: "",
   quality: "1080p",
   container: "mkv",
   proxy: "",
   verbosity: "normal",
-  theme: "cinematic",
+  theme: "auto",
+  watchIntervalMinutes: 180,
+  ramBuffer: true,
+  ramBufferLimitMb: 2048,
+  cleanNaming: true,
+  externalSubtitles: false,
+  desktopNotifications: true,
+  allowLan: false,
   libraryDirs: null,
 };
 
@@ -78,18 +100,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [version, setVersion] = useState("");
   const [jobs, setJobs] = useState<JobView[]>([]);
+  const [watches, setWatches] = useState<WatchView[]>([]);
   const [kpauth, setKpAuth] = useState<KPStatus>(emptyKpAuth);
   const [kpUser, setKpUser] = useState<KPUser | null>(null);
   const [kpUserError, setKpUserError] = useState(false);
   const [ffmpeg, setFFmpeg] = useState<FFmpegStatus>(emptyFFmpeg);
   const [settings, setSettings] = useState<Settings>(emptySettings);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
+  const [disk, setDisk] = useState<DiskUsage | null>(null);
+  const [network, setNetwork] = useState<NetworkInfo>(emptyNetwork);
+  const [autostart, setAutostartState] = useState<AutostartStatus>(emptyAutostart);
   const [update, setUpdate] = useState<UpdateStatus | null>(null);
   const [ffmpegInstall, setFfmpegInstall] = useState<{ supported: boolean; source?: string }>({
     supported: false,
   });
   const [toasts, setToasts] = useState<Toast[]>([]);
   const toastSeq = useRef(0);
+  const settingsRef = useRef<Settings>(settings);
+  settingsRef.current = settings;
   // The version this tab first loaded with. After a self-update the server
   // re-execs and the SSE reconnects with a snapshot carrying the NEW version,
   // while the tab still runs the old JS/CSS bundle — a mismatch. When we see the
@@ -131,9 +159,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
     setVersion(snap.version);
     setJobs(sortJobs(snap.jobs || []));
+    setWatches(snap.watches || []);
     setKpAuth(snap.kpauth || emptyKpAuth);
     setFFmpeg(snap.ffmpeg || emptyFFmpeg);
-    setSettings(snap.settings || emptySettings);
+    const nextSettings = { ...emptySettings, ...(snap.settings || {}) };
+    setSettings(nextSettings);
+    applyTheme(normalizeTheme(nextSettings.theme));
+    setDisk(snap.disk ?? null);
+    setNetwork(snap.network ?? emptyNetwork);
+    setAutostartState(snap.autostart ?? emptyAutostart);
     setSettingsLoaded(true);
     setReady(true);
   };
@@ -205,8 +239,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
           case "ffmpeg":
             setFFmpeg(parsed.data as FFmpegStatus);
             break;
-          case "settings":
-            setSettings(parsed.data as Settings);
+          case "settings": {
+            const next = { ...emptySettings, ...(parsed.data as Settings) };
+            setSettings(next);
+            applyTheme(normalizeTheme(next.theme));
+            break;
+          }
+          case "watches":
+            setWatches((parsed.data as WatchView[]) || []);
+            break;
+          case "disk":
+            setDisk(parsed.data as DiskUsage);
+            break;
+          case "network":
+            setNetwork(parsed.data as NetworkInfo);
+            break;
+          case "autostart":
+            setAutostartState(parsed.data as AutostartStatus);
             break;
         }
       };
@@ -229,6 +278,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // self-heals once connectivity returns.
   useEffect(() => {
     if (!kpauth.loggedIn) {
+      clearAllRAMCaches();
       setKpUser(null);
       setKpUserError(false);
       return;
@@ -260,29 +310,56 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, [kpauth.loggedIn]);
 
+  const saveTheme = async (theme: Theme) => {
+    const next = { ...settingsRef.current, theme };
+    setSettings(next);
+    applyTheme(theme);
+    try {
+      const saved = await api.saveSettings(next);
+      setSettings({ ...emptySettings, ...saved });
+    } catch (e: any) {
+      toast(e.message || translate("Save failed"), "error");
+    }
+  };
+
+  const setAutostart = async (enabled: boolean) => {
+    try {
+      const st = await api.setAutostart(enabled);
+      setAutostartState(st);
+    } catch (e: any) {
+      toast(e.message || translate("Save failed"), "error");
+    }
+  };
+
   const value = useMemo<AppContextValue>(
     () => ({
       connected,
       ready,
       version,
       jobs,
+      watches,
       kpauth,
       kpUser,
       kpUserError,
       ffmpeg,
       settings,
       settingsLoaded,
+      disk,
+      network,
+      autostart,
+      setAutostart,
       update,
       refreshUpdate,
       ffmpegInstall,
       setSettingsLocal: setSettings,
+      saveTheme,
       setKpAuthLocal: setKpAuth,
       refresh,
       toasts,
       toast,
       dismissToast,
     }),
-    [connected, ready, version, jobs, kpauth, kpUser, kpUserError, ffmpeg, settings, settingsLoaded, update, ffmpegInstall, toasts],
+    [connected, ready, version, jobs, watches, kpauth, kpUser, kpUserError, ffmpeg, settings, settingsLoaded, disk, network, autostart, update, ffmpegInstall, toasts],
   );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;

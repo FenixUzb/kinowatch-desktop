@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { LayoutGrid, Search, type LucideIcon } from "lucide-react";
+import { Disc3, LayoutGrid, Search, type LucideIcon } from "lucide-react";
 import { api, type DiscoverItem, type ItemsQuery, type NamedRef } from "../api";
 import { CATEGORIES, categoryByKey } from "../categories";
 import { useApp } from "../store";
@@ -21,6 +21,29 @@ import {
 // to any of those four. Each is now its own rail entry (pages/Collections.tsx,
 // Watching.tsx, Bookmarks.tsx, History.tsx), which leaves the Catalog with one
 // job: find a title in kino.watch's library, by query or by filter.
+
+const FILTER_STORAGE_KEY = "kp.discover.filter";
+
+function loadSavedFilter(): FilterState {
+  try {
+    const raw = localStorage.getItem(FILTER_STORAGE_KEY);
+    if (!raw) return defaultFilter();
+    const parsed = JSON.parse(raw) as Partial<FilterState>;
+    if (!parsed || typeof parsed !== "object") return defaultFilter();
+    return { ...defaultFilter(), ...parsed };
+  } catch {
+    return defaultFilter();
+  }
+}
+
+export function saveCatalogPreset(patch: Partial<FilterState>) {
+  try {
+    const next = { ...loadSavedFilter(), ...patch };
+    localStorage.setItem(FILTER_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    /* ignore */
+  }
+}
 
 function filterToQuery(f: FilterState): ItemsQuery {
   // The category fixes the content type (and, for Anime/Sport, a spanning genre);
@@ -68,10 +91,15 @@ export function DiscoverPage({
     return () => window.clearTimeout(id);
   }, [search]);
 
-  // Filter (debounced so dragging sliders doesn't spam the API).
-  const [filter, setFilter] = useState<FilterState>(defaultFilter);
+  // Filter (persisted across visits, debounced so dragging sliders doesn't spam the API).
+  const [filter, setFilter] = useState<FilterState>(() => loadSavedFilter());
   const [debFilter, setDebFilter] = useState<FilterState>(filter);
   useEffect(() => {
+    try {
+      localStorage.setItem(FILTER_STORAGE_KEY, JSON.stringify(filter));
+    } catch {
+      /* ignore */
+    }
     const id = window.setTimeout(() => setDebFilter(filter), 400);
     return () => window.clearTimeout(id);
   }, [filter]);
@@ -109,6 +137,7 @@ export function DiscoverPage({
   );
   const feed = usePaged<DiscoverItem>({
     enabled: loggedIn,
+    cacheKey: "discover",
     sourceKey,
     load,
     onAppendError: (m) => toast(m || t("Catalog request failed"), "error"),
@@ -128,6 +157,15 @@ export function DiscoverPage({
     setSearch("");
   };
 
+  const toggleAnimePreset = () => {
+    setSearch("");
+    setFilter((f) =>
+      f.category === "anime"
+        ? { ...f, category: "", genre: "" }
+        : { ...f, category: "anime", genre: "", sort: f.sort || "updated-" },
+    );
+  };
+
   if (!loggedIn) {
     return (
       <div className="mx-auto max-w-6xl">
@@ -139,7 +177,22 @@ export function DiscoverPage({
 
   return (
     <div className="mx-auto max-w-6xl space-y-5">
-      <Header />
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <Header />
+        <button
+          type="button"
+          onClick={toggleAnimePreset}
+          className={`btn-ghost shrink-0 px-3 py-1.5 text-xs ${
+            filter.category === "anime"
+              ? "border-gold-500/40 bg-gold-500/15 text-gold-200 hover:bg-gold-500/20"
+              : ""
+          }`}
+          title={t("Quick preset: show only Anime")}
+        >
+          <Disc3 className="h-3.5 w-3.5 text-gold-400" />
+          {t("Anime only")}
+        </button>
+      </div>
 
       {/* Live search */}
       <div className="relative">
@@ -263,7 +316,7 @@ function CategoryChip({
   return (
     <button
       onClick={onClick}
-      className={`flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm transition ${active ? "bg-gold-500/[0.14] text-gold-200" : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200"}`}
+      className={`flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm transition ${active ? "bg-gold-500/[0.14] text-gold-200" : "text-slate-400 hover:bg-white/5 hover:text-slate-200"}`}
     >
       <Icon className="h-4 w-4" />
       {label}
@@ -276,7 +329,7 @@ function GenreChip({ active, onClick, children }: { active: boolean; onClick: ()
   return (
     <button
       onClick={onClick}
-      className={`rounded-full px-2.5 py-1 text-xs transition ${active ? "bg-gold-500/[0.14] text-gold-200" : "bg-white/[0.04] text-slate-400 hover:bg-white/[0.08] hover:text-slate-200"}`}
+      className={`rounded-full px-2.5 py-1 text-xs transition ${active ? "bg-gold-500/[0.14] text-gold-200" : "bg-white/4 text-slate-400 hover:bg-white/8 hover:text-slate-200"}`}
     >
       {children}
     </button>

@@ -174,14 +174,14 @@ export function FilterPanel({
           className={clsx(
             "flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium transition",
             open || chips.length
-              ? "bg-gold-500/[0.12] text-gold-200 hover:bg-gold-500/[0.18]"
-              : "text-slate-300 hover:bg-white/[0.05] hover:text-slate-100",
+              ? "bg-gold-500/12 text-gold-200 hover:bg-gold-500/18"
+              : "text-slate-300 hover:bg-white/5 hover:text-slate-100",
           )}
         >
           <Filter className="h-4 w-4" />
           {t("Filter")}
           {chips.length > 0 && (
-            <span className="grid h-4 min-w-[1rem] place-items-center rounded-full bg-gold-500 px-1 text-[10px] font-bold text-ink-950">
+            <span className="grid h-4 min-w-4 place-items-center rounded-full bg-gold-500 px-1 text-[10px] font-bold text-ink-950">
               {chips.length}
             </span>
           )}
@@ -194,7 +194,7 @@ export function FilterPanel({
             aria-label={t("Sort")}
             value={value.sort}
             onChange={(e) => patch({ sort: e.target.value })}
-            className="cursor-pointer appearance-none rounded-xl border border-white/[0.08] bg-ink-900/70 py-2 pl-8 pr-8 text-sm text-slate-200 outline-none transition hover:border-white/[0.14] focus:border-gold-500/60 focus:ring-2 focus:ring-gold-500/20"
+            className="cursor-pointer appearance-none rounded-xl border border-white/8 bg-ink-900/70 py-2 pl-8 pr-8 text-sm text-slate-200 outline-hidden transition hover:border-white/[0.14] focus:border-gold-500/60 focus:ring-2 focus:ring-gold-500/20"
           >
             {SORTS.map((s) => (
               <option key={s.v} value={s.v}>
@@ -209,7 +209,7 @@ export function FilterPanel({
           <button
             onClick={() => patch(PANEL_DEFAULTS())}
             title={t("Reset filters")}
-            className="flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-xs text-slate-400 transition hover:bg-white/[0.05] hover:text-gold-300"
+            className="flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-xs text-slate-400 transition hover:bg-white/5 hover:text-gold-300"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">{t("Reset filters")}</span>
@@ -226,7 +226,7 @@ export function FilterPanel({
               key={c.key}
               onClick={() => patch(c.clear)}
               title={t("Remove filter")}
-              className="group flex items-center gap-1 rounded-full border border-gold-500/25 bg-gold-500/[0.10] py-1 pl-2.5 pr-1.5 text-xs font-medium text-gold-200 transition hover:border-gold-500/50 hover:bg-gold-500/[0.18]"
+              className="group flex items-center gap-1 rounded-full border border-gold-500/25 bg-gold-500/10 py-1 pl-2.5 pr-1.5 text-xs font-medium text-gold-200 transition hover:border-gold-500/50 hover:bg-gold-500/18"
             >
               {c.label}
               <X className="h-3 w-3 text-gold-300/60 transition group-hover:text-gold-200" />
@@ -236,7 +236,7 @@ export function FilterPanel({
       )}
 
       {open && (
-        <div className="mt-2 grid gap-5 border-t border-white/[0.06] px-1 pb-1 pt-4 sm:grid-cols-2">
+        <div className="mt-2 grid gap-5 border-t border-white/6 px-1 pb-1 pt-4 sm:grid-cols-2">
           <Combo
             label={t("Country")}
             value={value.country}
@@ -374,15 +374,15 @@ function Combo({
       </button>
 
       {open && (
-        <div className="absolute left-0 right-0 z-20 mt-1.5 overflow-hidden rounded-xl border border-white/[0.08] bg-ink-850 shadow-card">
-          <div className="relative border-b border-white/[0.06]">
+        <div className="absolute left-0 right-0 z-20 mt-1.5 overflow-hidden rounded-xl border border-white/8 bg-ink-850 shadow-card">
+          <div className="relative border-b border-white/6">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
             <input
               autoFocus
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder={placeholder}
-              className="w-full bg-transparent py-2.5 pl-9 pr-3 text-sm text-slate-100 placeholder:text-slate-500 outline-none"
+              className="w-full bg-transparent py-2.5 pl-9 pr-3 text-sm text-slate-100 placeholder:text-slate-500 outline-hidden"
             />
           </div>
           <div className="max-h-56 overflow-y-auto py-1">
@@ -398,7 +398,7 @@ function Combo({
                   }}
                   className={clsx(
                     "flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm transition",
-                    o.id === value ? "bg-gold-500/[0.12] text-gold-200" : "text-slate-300 hover:bg-white/[0.05]",
+                    o.id === value ? "bg-gold-500/12 text-gold-200" : "text-slate-300 hover:bg-white/5",
                   )}
                 >
                   <Check className={clsx("h-3.5 w-3.5 shrink-0", o.id === value ? "opacity-100" : "opacity-0")} />
@@ -458,7 +458,7 @@ function Range({
             <NumBox value={to} min={from} max={max} onCommit={(v) => onChange(from, v)} label={`${label} — ${t("to")}`} />
           </span>
         ) : (
-          <span className="rounded bg-gold-500/15 px-1.5 py-0.5 font-mono text-xs text-gold-300">
+          <span className="rounded-sm bg-gold-500/15 px-1.5 py-0.5 font-mono text-xs text-gold-300">
             {from} – {to}
           </span>
         )}
@@ -466,7 +466,7 @@ function Range({
       <div className="relative h-4">
         <div className="absolute top-1/2 h-1.5 w-full -translate-y-1/2 rounded-full bg-white/10" />
         <div
-          className="absolute top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-gradient-to-r from-gold-500/70 to-gold-400"
+          className="absolute top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-linear-to-r from-gold-500/70 to-gold-400"
           style={{ left: `${pct(from)}%`, right: `${100 - pct(to)}%` }}
         />
         <input
@@ -538,7 +538,7 @@ function NumBox({
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
-      className="w-14 rounded-md bg-gold-500/15 px-1.5 py-0.5 text-center font-mono text-xs text-gold-300 outline-none transition focus:ring-2 focus:ring-gold-500/30"
+      className="w-14 rounded-md bg-gold-500/15 px-1.5 py-0.5 text-center font-mono text-xs text-gold-300 outline-hidden transition focus:ring-2 focus:ring-gold-500/30"
     />
   );
 }
@@ -575,8 +575,8 @@ function Preset({ active, onClick, children }: { active: boolean; onClick: () =>
       className={clsx(
         "rounded-full px-2.5 py-1 text-xs transition",
         active
-          ? "bg-gold-500/[0.16] text-gold-200"
-          : "bg-white/[0.04] text-slate-400 hover:bg-white/[0.08] hover:text-slate-200",
+          ? "bg-gold-500/16 text-gold-200"
+          : "bg-white/4 text-slate-400 hover:bg-white/8 hover:text-slate-200",
       )}
     >
       {children}
@@ -603,8 +603,8 @@ function TogglePill({
       className={clsx(
         "flex items-center gap-1.5 rounded-xl border px-3 py-2 text-sm transition",
         active
-          ? "border-gold-500/40 bg-gold-500/[0.12] text-gold-200"
-          : "border-white/[0.08] bg-ink-900/40 text-slate-400 hover:border-white/[0.16] hover:text-slate-200",
+          ? "border-gold-500/40 bg-gold-500/12 text-gold-200"
+          : "border-white/8 bg-ink-900/40 text-slate-400 hover:border-white/16 hover:text-slate-200",
       )}
     >
       <Icon className="h-4 w-4" />
