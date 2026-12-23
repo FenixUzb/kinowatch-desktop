@@ -1,0 +1,148 @@
+package io.github.fenixuzb.kinowatch.tv.data
+
+import java.io.Serializable
+
+data class KpStatus(
+    val loggedIn: Boolean,
+    val pending: Boolean,
+    val userCode: String = "",
+    val verificationUri: String = "",
+    val expiresAt: Long = 0,
+    val error: String = "",
+)
+
+data class KpUser(
+    val username: String,
+    val avatar: String = "",
+    val subscriptionActive: Boolean = false,
+    val subscriptionDays: Int = 0,
+)
+
+data class DiscoverItem(
+    val id: String,
+    val type: String,
+    val title: String,
+    val originalTitle: String = "",
+    val year: Int = 0,
+    val poster: String = "",
+    val widePoster: String = "",
+    val rating: Double = 0.0,
+    val imdbRating: Double = 0.0,
+    val kinopoiskRating: Double = 0.0,
+    val quality: Int = 0,
+    val voice: String = "",
+    val plot: String = "",
+    val genres: List<String> = emptyList(),
+    val isSerial: Boolean = false,
+    val subtitle: String = "",
+    val newCount: Int = 0,
+    val season: Int = 0,
+    val episode: Int = 0,
+    val inWatchlist: Boolean = false,
+)
+
+data class DiscoverEpisode(
+    val id: Int = 0,
+    val season: Int,
+    val episode: Int,
+    val title: String,
+    val thumbnail: String = "",
+    val duration: Int = 0,
+    val watchedTime: Int = 0,
+    val watched: Boolean = false,
+) : Serializable
+
+data class DiscoverSeason(
+    val number: Int,
+    val episodes: List<DiscoverEpisode>,
+)
+
+data class DiscoverDetail(
+    val item: DiscoverItem,
+    val director: String = "",
+    val cast: String = "",
+    val countries: List<String> = emptyList(),
+    val durationMin: Int = 0,
+    val seasons: List<DiscoverSeason> = emptyList(),
+    val qualities: List<String> = emptyList(),
+    val audios: List<String> = emptyList(),
+)
+
+data class StreamSubtitle(
+    val lang: String,
+    val label: String,
+    val url: String,
+) : Serializable
+
+data class StreamInfo(
+    val playUrl: String,
+    val title: String,
+    val resumeTime: Int = 0,
+    val duration: Int = 0,
+    val imdbId: String = "",
+    val mediaId: Int = 0,
+    val subtitles: List<StreamSubtitle> = emptyList(),
+)
+
+data class SkipSegment(
+    val start: Double,
+    val end: Double,
+    val source: String,
+)
+
+data class SkipSegmentsResponse(
+    val intro: SkipSegment? = null,
+    val credits: SkipSegment? = null,
+)
+
+data class DiscoverCollection(
+    val id: String,
+    val title: String,
+    val poster: String = "",
+)
+
+data class DiscoverBookmark(
+    val id: String,
+    val title: String,
+    val count: Int = 0,
+)
+
+data class TvChannel(
+    val id: String,
+    val name: String,
+    val current: String = "",
+    val logo: String = "",
+    val playUrl: String = "",
+)
+
+data class DeviceLocation(
+    val id: String,
+    val label: String,
+    val location: String,
+    val selected: Boolean,
+)
+
+data class DeviceInfo(
+    val deviceId: String,
+    val title: String,
+    val support4k: Boolean,
+    val supportHevc: Boolean,
+    val supportHdr: Boolean,
+    val locations: List<DeviceLocation>,
+)
+
+data class SpeedtestProbe(
+    val loc: String,
+    val ok: Boolean,
+    val mbps: Double = 0.0,
+    val ttfbMs: Long = 0,
+    val error: String = "",
+)
+
+data class RamStats(
+    val imgUsedBytes: Long,
+    val imgMaxBytes: Long,
+    val apiUsedBytes: Long,
+    val apiMaxBytes: Long,
+    val activeMirror: String,
+)

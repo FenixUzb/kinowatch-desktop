@@ -43,3 +43,6 @@ cmd/kinowatch-desktop/*.syso
 
 # Local Windows builds
 /*.exe
+
+# Built Android packages
+/*.apk

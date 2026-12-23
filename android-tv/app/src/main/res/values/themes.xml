@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.KinoWatchTV" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#06080C</item>
+        <item name="android:colorBackground">#06080C</item>
+        <item name="android:statusBarColor">#06080C</item>
+        <item name="android:navigationBarColor">#06080C</item>
+        <item name="android:windowOverscan">true</item>
+    </style>
+
+    <style name="Theme.KinoWatchTV.Player" parent="Theme.KinoWatchTV">
+        <item name="android:windowBackground">#000000</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:keepScreenOn">true</item>
+    </style>
+</resources>
