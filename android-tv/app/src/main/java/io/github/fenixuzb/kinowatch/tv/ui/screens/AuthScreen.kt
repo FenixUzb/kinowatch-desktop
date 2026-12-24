@@ -99,7 +99,7 @@ fun AuthScreen(
             .fillMaxSize()
             .background(
                 Brush.radialGradient(
-                    colors = listOf(Color(0xFF102038), KwColors.Bg),
+                    colors = listOf(Color(0xFF1B1D22), KwColors.Bg),
                 ),
             ),
         contentAlignment = Alignment.Center,
@@ -168,7 +168,7 @@ fun AuthScreen(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(18.dp))
-                        .background(Color(0x33183A66))
+                        .background(Color(0x1FFFFFFF))
                         .border(2.dp, KwColors.Accent, RoundedCornerShape(18.dp))
                         .padding(horizontal = if (PHONE) 24.dp else 36.dp, vertical = 16.dp),
                 ) {

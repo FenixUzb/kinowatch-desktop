@@ -309,11 +309,13 @@ func (c *Client) History(ctx context.Context, page int) (ItemsPage, error) {
 	var raw struct {
 		Items   []Item `json:"items"`
 		History []struct {
-			Item     Item  `json:"item"`
-			LastSeen int64 `json:"last_seen"`
+			Item     Item    `json:"item"`
+			LastSeen int64   `json:"last_seen"`
+			Time     float64 `json:"time"`
 			Media    struct {
-				Number  int `json:"number"`
-				Snumber int `json:"snumber"`
+				Number   int     `json:"number"`
+				Snumber  int     `json:"snumber"`
+				Duration float64 `json:"duration"`
 			} `json:"media"`
 		} `json:"history"`
 		Pagination Pagination `json:"pagination"`
@@ -328,6 +330,8 @@ func (c *Client) History(ctx context.Context, page int) (ItemsPage, error) {
 			it.WatchedAt = h.LastSeen
 			it.HistSeason = h.Media.Snumber
 			it.HistEpisode = h.Media.Number
+			it.HistTime = int(h.Time)
+			it.HistDuration = int(h.Media.Duration)
 			out.Items = append(out.Items, it)
 		}
 	}

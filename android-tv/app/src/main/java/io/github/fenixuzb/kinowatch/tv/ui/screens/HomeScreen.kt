@@ -33,6 +33,11 @@ import io.github.fenixuzb.kinowatch.tv.data.Page
 import io.github.fenixuzb.kinowatch.tv.data.attempt
 import io.github.fenixuzb.kinowatch.tv.data.failureText
 import io.github.fenixuzb.kinowatch.tv.KinoWatchTvApp
+import io.github.fenixuzb.kinowatch.tv.ui.HEADER
+import io.github.fenixuzb.kinowatch.tv.ui.HeaderFrame
+import io.github.fenixuzb.kinowatch.tv.ui.components.Ambient
+import io.github.fenixuzb.kinowatch.tv.ui.components.Rail
+import io.github.fenixuzb.kinowatch.tv.ui.components.RailStage
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvActionButton
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvPosterCard
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvRatingRow
@@ -65,6 +70,7 @@ fun HomeScreen(
     cache: MutableMap<HomeCategory, List<ShelfData>>,
     onOpenDetail: (DiscoverItem) -> Unit,
     onQuickPlay: (DiscoverItem) -> Unit,
+    frame: HeaderFrame = remember { HeaderFrame() },
 ) {
     var shelves by remember(category) { mutableStateOf(cache[category] ?: emptyList()) }
     var loading by remember(category) { mutableStateOf(shelves.isEmpty()) }
@@ -130,12 +136,31 @@ fun HomeScreen(
         return
     }
 
+    if (!PHONE) {
+        val rails = remember(shelves) {
+            shelves.map { s -> Rail(s.key, s.title, s.items.distinctBy { it.id }, wide = !s.isContinue, ranked = s.key.startsWith("hot_")) }
+        }
+        RailStage(
+            rails = rails,
+            api = api,
+            header = HEADER,
+            headerFocused = frame.focused,
+            onLift = { frame.lift = it },
+            onOpen = { rail, item -> if (rail.wide) onOpenDetail(item) else onQuickPlay(item) },
+            onPlay = onQuickPlay,
+        )
+        return
+    }
+
+    LaunchedEffect(focusedHero) {
+        focusedHero?.let { Ambient.show(api.imgUrl(it.widePoster.ifBlank { it.poster })) }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 44.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
-        // 4K Hero Stage (kino.home.HeroRail + Backdrop)
         item(key = "hero_${category.name}") {
             val hero = focusedHero ?: shelves.firstOrNull()?.items?.firstOrNull()
             if (hero != null) {
@@ -149,7 +174,6 @@ fun HomeScreen(
             }
         }
 
-        // Horizontal Poster Shelves (100% D-Pad focusable)
         items(shelves, key = { it.key }) { shelf ->
             if (shelf.items.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -193,7 +217,7 @@ private fun HeroBanner(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = EDGE)
-            .height(if (PHONE) 250.dp else 295.dp)
+            .height(250.dp)
             .clip(RoundedCornerShape(24.dp))
             .background(KwColors.BgRaised)
             .border(1.dp, KwColors.Hairline, RoundedCornerShape(24.dp)),
@@ -233,12 +257,12 @@ private fun HeroBanner(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = if (PHONE) 16.dp else 32.dp, vertical = if (PHONE) 16.dp else 24.dp),
+                .padding(16.dp),
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(
-                modifier = Modifier.weight(1f).padding(end = if (PHONE) 0.dp else 28.dp),
+                modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
@@ -282,24 +306,13 @@ private fun HeroBanner(
                 Text(
                     text = item.title,
                     color = Color.White,
-                    fontSize = if (PHONE) 22.sp else 31.sp,
+                    fontSize = 22.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    maxLines = if (PHONE) 2 else 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
 
                 TvRatingRow(item = item)
-
-                if (item.plot.isNotBlank() && !PHONE) {
-                    Text(
-                        text = item.plot,
-                        color = Color(0xFFD0DAE8),
-                        fontSize = 13.5.sp,
-                        lineHeight = 19.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
 
                 Spacer(Modifier.height(4.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -316,18 +329,6 @@ private fun HeroBanner(
                     )
                 }
             }
-
-            // Crisp right-side poster thumbnail on 4K TV
-            if (!PHONE) AsyncImage(
-                model = api.imgUrl(item.poster),
-                contentDescription = item.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .width(152.dp)
-                    .height(226.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .border(1.dp, KwColors.HairlineStrong, RoundedCornerShape(16.dp)),
-            )
         }
     }
 }
@@ -344,7 +345,8 @@ private suspend fun loadCategoryShelves(api: KinoApi, cat: HomeCategory): Pair<L
         }
 
     suspend fun continueWatching(): List<DiscoverItem> {
-        val hist = safe { api.discoverHistory(1) }
+        // A film seen to the credits is not something to continue.
+        val hist = safe { api.discoverHistory(1) }.filter { it.isSerial || it.progress < 0.95f }
         val watch = safe { api.discoverWatching(true, "serials", 1) }
         val seen = HashSet<String>()
         return buildList {
@@ -378,8 +380,8 @@ private suspend fun loadCategoryShelves(api: KinoApi, cat: HomeCategory): Pair<L
             val imdb = async { safe { api.discoverItems(type = "movie", imdbFrom = 7.5, sort = "rating-") } }
             val seen = async { continueWatching() }
             listOf(
-                ShelfData("hot_movies", "Сейчас в тренде", hot.await()),
                 ShelfData("continue_movies", "Продолжить просмотр", seen.await(), isContinue = true),
+                ShelfData("hot_movies", "Сейчас в тренде", hot.await()),
                 ShelfData("fresh_movies", "Новые фильмы", fresh.await()),
                 ShelfData("popular_movies", "Популярные фильмы", popular.await()),
                 ShelfData("4k_movies", "Фильмы 4K UHD", uhd.await()),
@@ -396,8 +398,8 @@ private suspend fun loadCategoryShelves(api: KinoApi, cat: HomeCategory): Pair<L
             val imdb = async { safe { api.discoverItems(type = "serial", imdbFrom = 7.5, sort = "rating-") } }
             val seen = async { continueWatching() }
             listOf(
-                ShelfData("hot_serials", "Сериалы в тренде", hot.await()),
                 ShelfData("continue_serials", "Продолжить просмотр", seen.await(), isContinue = true),
+                ShelfData("hot_serials", "Сериалы в тренде", hot.await()),
                 ShelfData("fresh_serials", "Новые сериалы", fresh.await()),
                 ShelfData("popular_serials", "Популярные сериалы", popular.await()),
                 ShelfData("kp_serials", "Лучшие по КиноПоиску", kp.await()),

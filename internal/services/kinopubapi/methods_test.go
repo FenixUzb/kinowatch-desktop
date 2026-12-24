@@ -385,7 +385,7 @@ func TestHistoryWrappedShape(t *testing.T) {
 	// No flat items; history[] wrappers must be unwrapped with media/last_seen.
 	h := &recordingHandler{body: `{
 		"history": [
-			{"item": {"id": 9, "title": "Wrapped"}, "last_seen": 1700000000, "media": {"number": 5, "snumber": 2}}
+			{"item": {"id": 9, "title": "Wrapped"}, "last_seen": 1700000000, "time": 300, "media": {"number": 5, "snumber": 2, "duration": 2880}}
 		],
 		"pagination": {"total": 1}
 	}`}
@@ -401,7 +401,7 @@ func TestHistoryWrappedShape(t *testing.T) {
 		t.Fatalf("got %d items, want 1", len(page.Items))
 	}
 	it := page.Items[0]
-	if it.Title != "Wrapped" || it.WatchedAt != 1700000000 || it.HistSeason != 2 || it.HistEpisode != 5 {
+	if it.Title != "Wrapped" || it.WatchedAt != 1700000000 || it.HistSeason != 2 || it.HistEpisode != 5 || it.HistTime != 300 || it.HistDuration != 2880 {
 		t.Errorf("unwrapped item = %+v", it)
 	}
 }

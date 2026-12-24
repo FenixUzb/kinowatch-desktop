@@ -188,7 +188,7 @@ fun PlayerChromeOverlay(
                     .align(Alignment.TopEnd)
                     .then(if (PHONE) Modifier.safeDrawingPadding().padding(16.dp) else Modifier.padding(top = 28.dp, end = 48.dp))
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0x99070A10))
+                    .background(Color(0x990B0C0F))
                     .border(1.dp, KwColors.Hairline, RoundedCornerShape(12.dp))
                     .padding(horizontal = 14.dp, vertical = 9.dp),
             ) {
@@ -206,7 +206,7 @@ fun PlayerChromeOverlay(
                     // A phone has its buttons in the middle.
                     .then(if (PHONE) Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 76.dp) else Modifier.align(Alignment.Center))
                     .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xCC070A10))
+                    .background(Color(0xCC0B0C0F))
                     .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(16.dp))
                     .padding(horizontal = 24.dp, vertical = 14.dp),
             ) {
@@ -229,7 +229,7 @@ fun PlayerChromeOverlay(
                     .then(if (PHONE) Modifier.safeDrawingPadding() else Modifier)
                     .padding(end = cornerEnd, bottom = cornerBottom)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(if (lit) Color(0xFFEEF4FF) else Color(0xCC0D121C))
+                    .background(if (lit) Color(0xFFF1F3F6) else Color(0xCC121317))
                     .border(
                         1.dp,
                         if (lit) Color.Transparent else Color(0x55FFFFFF),
@@ -241,13 +241,13 @@ fun PlayerChromeOverlay(
                 Icon(
                     imageVector = Icons.Rounded.SkipNext,
                     contentDescription = null,
-                    tint = if (lit) Color(0xFF0E1624) else Color.White,
+                    tint = if (lit) Color(0xFF101114) else Color.White,
                     modifier = Modifier.size(20.dp),
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = "Пропустить заставку",
-                    color = if (lit) Color(0xFF0E1624) else Color.White,
+                    color = if (lit) Color(0xFF101114) else Color.White,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                 )
@@ -263,7 +263,7 @@ fun PlayerChromeOverlay(
                     .then(if (PHONE) Modifier.safeDrawingPadding() else Modifier)
                     .padding(end = cornerEnd, bottom = cornerBottom)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0xCC0D121C))
+                    .background(Color(0xCC121317))
                     .border(1.dp, Color(0x44FFFFFF), RoundedCornerShape(999.dp))
                     .padding(horizontal = 18.dp, vertical = 10.dp),
             ) {
@@ -724,7 +724,7 @@ internal fun ScrubTip(ms: Long, durationMs: Long, ready: Boolean, picture: (@Com
                 .offset(x = (maxWidth * at - width / 2).coerceIn(0.dp, maxWidth - width))
                 .width(width)
                 .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xF0101722))
+                .background(Color(0xF0141519))
                 .padding(4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -735,7 +735,7 @@ internal fun ScrubTip(ms: Long, durationMs: Long, ready: Boolean, picture: (@Com
                 ) {
                     picture()
                     // Until the first picture is decoded.
-                    if (!ready) Box(Modifier.fillMaxSize().background(Color(0xFF141A25)))
+                    if (!ready) Box(Modifier.fillMaxSize().background(Color(0xFF17191D)))
                 }
             }
             Text(formatMs(ms), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 3.dp))
@@ -849,10 +849,10 @@ private fun PlayerPlayButton(
         modifier = modifier
             .size(62.dp)
             .clip(CircleShape)
-            .background(if (focused) Color(0x991A3354) else Color(0x66101820))
+            .background(if (focused) Color(0x59FFFFFF) else Color(0x66121317))
             .border(
                 width = if (focused) 3.dp else 2.dp,
-                color = if (focused) Color(0xFF8CC6FF) else Color(0xB3FFFFFF),
+                color = if (focused) Color(0xFFFFFFFF) else Color(0xB3FFFFFF),
                 shape = CircleShape,
             )
             .onFocusChanged {
@@ -889,7 +889,7 @@ private fun PlayerRoundKey(
             .clip(shape)
             .background(
                 when {
-                    focused -> Color(0x66183A66)
+                    focused -> Color(0x3DFFFFFF)
                     roundedRect -> Color(0x18FFFFFF)
                     else -> Color.Transparent
                 },
@@ -939,7 +939,7 @@ private fun PlayerTextChip(
             .height(40.dp)
             .widthIn(max = maxWidthDp.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(if (focused) Color(0x66183A66) else Color.Transparent)
+            .background(if (focused) Color(0x3DFFFFFF) else Color.Transparent)
             .border(if (focused) 2.dp else 0.dp, if (focused) KwColors.Accent else Color.Transparent, RoundedCornerShape(10.dp))
             .onFocusChanged {
                 focused = it.isFocused
@@ -975,7 +975,7 @@ private fun PlayerSubBadgeChip(
         modifier = Modifier
             .height(40.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(if (focused) Color(0x66183A66) else Color.Transparent)
+            .background(if (focused) Color(0x3DFFFFFF) else Color.Transparent)
             .border(if (focused) 2.dp else 0.dp, if (focused) KwColors.Accent else Color.Transparent, RoundedCornerShape(10.dp))
             .onFocusChanged {
                 focused = it.isFocused

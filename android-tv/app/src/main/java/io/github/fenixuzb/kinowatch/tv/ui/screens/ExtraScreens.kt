@@ -25,6 +25,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import io.github.fenixuzb.kinowatch.tv.ui.components.spotlight
+import io.github.fenixuzb.kinowatch.tv.ui.components.lifted
+import io.github.fenixuzb.kinowatch.tv.ui.components.Ambient
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -170,11 +174,15 @@ private fun CollectionCard(col: DiscoverCollection, poster: String, onClick: () 
     var focused by remember { mutableStateOf(false) }
     Box(
         modifier = Modifier
+            .lifted(focused, 1.04f)
             .height(150.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .spotlight(focused, RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(KwColors.Card)
-            .border(if (focused) 2.5.dp else 1.dp, if (focused) KwColors.Accent else KwColors.Hairline, RoundedCornerShape(16.dp))
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) Ambient.show(poster)
+            }
             .rememberedFocus()
             .clickable(onClick = onClick),
     ) {
@@ -182,11 +190,14 @@ private fun CollectionCard(col: DiscoverCollection, poster: String, onClick: () 
             model = poster,
             contentDescription = col.title,
             contentScale = ContentScale.Crop,
-            alpha = 0.65f,
+            alpha = if (focused || PHONE) 1f else 0.72f,
             modifier = Modifier.fillMaxSize(),
         )
         Box(
-            modifier = Modifier.fillMaxSize().background(Color(0x6606080C)).padding(16.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Brush.verticalGradient(0.3f to Color.Transparent, 1f to Color(0xD907080A)))
+                .padding(16.dp),
             contentAlignment = Alignment.BottomStart,
         ) {
             Text(col.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 2)
@@ -259,9 +270,9 @@ fun TvChannelsScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier
+                    .spotlight(focused, RoundedCornerShape(16.dp))
                     .clip(RoundedCornerShape(16.dp))
                     .background(if (focused) KwColors.CardHover else KwColors.Card)
-                    .border(if (focused) 2.5.dp else 1.dp, if (focused) KwColors.Accent else KwColors.Hairline, RoundedCornerShape(16.dp))
                     .onFocusChanged { focused = it.isFocused }
                     .rememberedFocus()
                     .clickable { if (ch.playUrl.isNotBlank()) onPlayChannel(ch) }

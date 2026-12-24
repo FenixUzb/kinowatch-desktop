@@ -40,7 +40,12 @@ data class DiscoverItem(
     val episode: Int = 0,
     val inWatchlist: Boolean = false,
     val watchedAt: Long = 0, // unix seconds, in the history only
-)
+    val watchedTime: Int = 0, // seconds, in the history only
+    val duration: Int = 0, // seconds, in the history only
+) {
+    val left: Int get() = if (watchedTime > 0) (duration - watchedTime).coerceAtLeast(0) else 0
+    val progress: Float get() = if (duration > 0) (watchedTime.toFloat() / duration).coerceIn(0f, 1f) else 0f
+}
 
 data class DiscoverEpisode(
     val id: Int = 0,

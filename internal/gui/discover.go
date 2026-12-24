@@ -46,11 +46,13 @@ type DiscoverItem struct {
 	CountryIDs      []int    `json:"countryIds,omitempty"`
 	Plot            string   `json:"plot,omitempty"`
 	IsSerial        bool     `json:"isSerial"`
-	Subtitle        string   `json:"subtitle,omitempty"`  // watching progress label
-	NewCount        int      `json:"newCount,omitempty"`  // unread/new episodes count
-	WatchedAt       int64    `json:"watchedAt,omitempty"` // history last_seen (unix), for date grouping
-	Season          int      `json:"season,omitempty"`    // history last-watched season (0 = n/a)
-	Episode         int      `json:"episode,omitempty"`   // history last-watched episode
+	Subtitle        string   `json:"subtitle,omitempty"`    // watching progress label
+	NewCount        int      `json:"newCount,omitempty"`    // unread/new episodes count
+	WatchedAt       int64    `json:"watchedAt,omitempty"`   // history last_seen (unix), for date grouping
+	WatchedTime     int      `json:"watchedTime,omitempty"` // history only: stopped here, seconds
+	Duration        int      `json:"duration,omitempty"`    // history only: length of what was watched, seconds
+	Season          int      `json:"season,omitempty"`      // history last-watched season (0 = n/a)
+	Episode         int      `json:"episode,omitempty"`     // history last-watched episode
 }
 
 // splitTitle separates a kino.watch combined "Русское / Original" title.
@@ -218,6 +220,8 @@ func toDiscoverItem(it kinopubapi.Item) DiscoverItem {
 		WatchedAt:       it.WatchedAt,
 		Season:          it.HistSeason,
 		Episode:         it.HistEpisode,
+		WatchedTime:     it.HistTime,
+		Duration:        it.HistDuration,
 	}
 }
 

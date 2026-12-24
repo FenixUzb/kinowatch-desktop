@@ -542,6 +542,8 @@ class KinoApi(
         episode = o.optInt("episode", 0),
         inWatchlist = o.optBoolean("inWatchlist", false),
         watchedAt = o.optLong("watchedAt", 0L),
+        watchedTime = o.optInt("watchedTime", 0),
+        duration = o.optInt("duration", 0),
     )
 
     private companion object {
