@@ -67,6 +67,7 @@ type prefetchEntry struct {
 type prefetchStatus struct {
 	Active     bool    `json:"active"`
 	AheadSec   float64 `json:"aheadSec"`
+	UntilSec   float64 `json:"untilSec"` // where the unbroken part ends in the film
 	Bytes      int64   `json:"bytes"`
 	LimitBytes int64   `json:"limitBytes"`
 	Complete   bool    `json:"complete"`
@@ -498,7 +499,8 @@ func (p *prefetcher) statusLocked() prefetchStatus {
 			until[g.list] = g.end
 		}
 	}
-	st.AheadSec = max(slices.Min(until)-p.pos, 0)
+	st.UntilSec = slices.Min(until)
+	st.AheadSec = max(st.UntilSec-p.pos, 0)
 	st.Capped = !st.Complete && p.used >= p.limitLocked()
 	return st
 }

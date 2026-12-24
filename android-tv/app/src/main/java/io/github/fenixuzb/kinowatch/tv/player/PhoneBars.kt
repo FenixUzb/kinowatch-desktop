@@ -128,6 +128,7 @@ internal fun BoxScope.PhoneBars(
             TouchSeekBar(shownMs, state.durationMs, state.bufferedMs, state.introSeg, state.creditsSeg, touch)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(formatMs(shownMs), color = Color.White, fontSize = 12.5.sp)
+                Text(state.loadedText, color = Color(0x99FFFFFF), fontSize = 12.sp)
                 Text("-${formatMs(max(0L, state.durationMs - shownMs))}", color = Color.White, fontSize = 12.5.sp)
             }
         }

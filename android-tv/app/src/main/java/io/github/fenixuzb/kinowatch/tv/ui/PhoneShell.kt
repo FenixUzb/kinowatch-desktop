@@ -28,14 +28,15 @@ import androidx.compose.ui.unit.sp
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvTabPill
 import io.github.fenixuzb.kinowatch.tv.ui.theme.KwColors
 
-private val HOME = listOf(TvNavTab.MOVIES, TvNavTab.SERIALS, TvNavTab.UHD_4K, TvNavTab.CARTOONS, TvNavTab.ANIME, TvNavTab.DOCS)
-private val BOTTOM = listOf(TvNavTab.MOVIES, TvNavTab.SEARCH, TvNavTab.WATCHING, TvNavTab.BOOKMARKS, TvNavTab.MORE)
-private val MORE = listOf(TvNavTab.PICK, TvNavTab.COLLECTIONS, TvNavTab.TV, TvNavTab.SETTINGS)
+private val BOTTOM = listOf(TvNavTab.MOVIES, TvNavTab.SEARCH, TvNavTab.WATCHING, TvNavTab.HISTORY, TvNavTab.MORE)
+
+/** Reached only through "Ещё". */
+private fun behindMore(tab: TvNavTab) = tab !in SHELVES && tab !in BOTTOM
 
 /** Where the Back gesture goes from a section; null leaves the app. */
-fun phoneParent(tab: TvNavTab): TvNavTab? = when (tab) {
-    TvNavTab.MOVIES -> null
-    in MORE -> TvNavTab.MORE
+fun phoneParent(tab: TvNavTab): TvNavTab? = when {
+    tab == TvNavTab.MOVIES -> null
+    behindMore(tab) -> TvNavTab.MORE
     else -> TvNavTab.MOVIES
 }
 
@@ -45,19 +46,19 @@ fun PhoneShell(activeTab: TvNavTab, incognito: Boolean, onSelectTab: (TvNavTab) 
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (activeTab in HOME) {
+            if (activeTab in SHELVES) {
                 LazyRow(
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(horizontal = EDGE),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(HOME, key = { it.name }) { tab ->
+                    items(SHELVES, key = { it.name }) { tab ->
                         TvTabPill(tab.label, selected = tab == activeTab, onClick = { onSelectTab(tab) })
                     }
                 }
             } else {
                 Text(
-                    activeTab.label,
+                    activeTab.short,
                     color = Color.White,
                     fontSize = 22.sp,
                     fontWeight = FontWeight.ExtraBold,
@@ -81,10 +82,10 @@ fun PhoneShell(activeTab: TvNavTab, incognito: Boolean, onSelectTab: (TvNavTab) 
                 BOTTOM.forEach { tab ->
                     val home = tab == TvNavTab.MOVIES
                     NavigationBarItem(
-                        selected = activeTab == tab || home && activeTab in HOME || tab == TvNavTab.MORE && activeTab in MORE,
+                        selected = activeTab == tab || home && activeTab in SHELVES || tab == TvNavTab.MORE && behindMore(activeTab),
                         onClick = { onSelectTab(tab) },
                         icon = { Icon(if (home) Icons.Rounded.Home else tab.icon, contentDescription = null) },
-                        label = { Text(if (home) "Главная" else tab.label, fontSize = 11.sp, maxLines = 1) },
+                        label = { Text(if (home) "Главная" else tab.short, fontSize = 11.sp, maxLines = 1) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = KwColors.OnAccent,
                             selectedTextColor = KwColors.AccentBright,
@@ -102,22 +103,30 @@ fun PhoneShell(activeTab: TvNavTab, incognito: Boolean, onSelectTab: (TvNavTab) 
 @Composable
 private fun MoreScreen(onSelectTab: (TvNavTab) -> Unit) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = EDGE),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = EDGE).padding(bottom = 20.dp),
     ) {
-        MORE.forEach { tab ->
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(KwColors.Card)
-                    .clickable { onSelectTab(tab) }
-                    .padding(horizontal = 18.dp, vertical = 18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Icon(tab.icon, contentDescription = null, tint = KwColors.Accent, modifier = Modifier.size(24.dp))
-                Text(tab.label, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        MENU.forEach { (title, group) ->
+            Text(
+                title,
+                color = KwColors.TextMuted,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(start = 4.dp, top = 14.dp, bottom = 8.dp),
+            )
+            Column(Modifier.clip(RoundedCornerShape(18.dp)).background(KwColors.Card)) {
+                group.forEach { tab ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelectTab(tab) }
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        Icon(tab.icon, contentDescription = null, tint = KwColors.Accent, modifier = Modifier.size(22.dp))
+                        Text(tab.label, color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
             }
         }
     }

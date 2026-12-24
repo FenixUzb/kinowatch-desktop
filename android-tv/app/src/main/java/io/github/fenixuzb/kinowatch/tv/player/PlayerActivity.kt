@@ -6,6 +6,7 @@ import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
 import android.net.Uri
+import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -54,6 +55,7 @@ import io.github.fenixuzb.kinowatch.tv.core.RoomClock
 import io.github.fenixuzb.kinowatch.tv.core.RoomState
 import io.github.fenixuzb.kinowatch.tv.core.WatchNextEntry
 import io.github.fenixuzb.kinowatch.tv.core.watchNextStep
+import io.github.fenixuzb.kinowatch.tv.data.ReadAhead
 import io.github.fenixuzb.kinowatch.tv.data.RemoteCommand
 import io.github.fenixuzb.kinowatch.tv.data.DiscoverEpisode
 import io.github.fenixuzb.kinowatch.tv.data.episodeToContinue
@@ -118,7 +120,7 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
     private var trackPrefsApplied = false
     private var stopAfter = 0 // episodes left to play, this one included; 0 = no limit
     private var stopReached = false // the limit is used up once it stops
-    private var prefetchAheadSec = 0.0
+    private var ahead: ReadAhead? = null
     private val nextFocusRequester = FocusRequester()
 
     private var poster = ""
@@ -385,19 +387,26 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
     // The TV has no memory for a whole episode, so the read-ahead lives on its
     // storage: watched parts are deleted as it goes, and nothing stays behind.
     private fun startPrefetchLoop() {
-        val gb = app.prefs.settings.value.prefetchGb
-        if (gb <= 0) return
+        if (directUrl.isNotBlank()) return
+        val network = getSystemService(ConnectivityManager::class.java)
         lifecycleScope.launch {
-            var held = 0L
+            var running = false
             while (true) {
+                val gb = app.prefs.settings.value.prefetchGb
                 // What the read-ahead already takes still counts as spare.
-                val limitMb = minOf(gb * 1024L, (cacheDir.usableSpace + held) / 2 / (1024 * 1024))
-                if (limitMb > 200 && directUrl.isBlank()) {
+                val limitMb = minOf(gb * 1024L, (cacheDir.usableSpace + (ahead?.bytes ?: 0L)) / 2 / (1024 * 1024))
+                // A phone away from home must not spend its mobile traffic.
+                if (limitMb > 200 && !(PHONE && network.isActiveNetworkMetered)) {
+                    running = true
+                    val asked = requested
                     val state = app.api.prefetchFollow(limitMb)
-                    prefetchAheadSec = state?.first ?: 0.0
-                    held = state?.second ?: 0L
+                    if (asked == requested) ahead = state
+                } else if (running) {
+                    running = false
+                    ahead = null
+                    app.api.prefetchStop()
                 }
-                delay(10_000)
+                delay(if (ahead?.complete == true) 10_000 else 3_000)
             }
         }
     }
@@ -406,7 +415,7 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
     // is not being cached: after a steady minute, hold the one that is playing.
     private fun holdPlayingQuality() {
         // Once per episode: choosing "Auto" afterwards is respected.
-        if (qualityHeld || app.prefs.settings.value.prefetchGb <= 0) return
+        if (qualityHeld || ahead?.active != true) return
         qualityHeld = true
         if (trackSelector.parameters.overrides.values.any { it.type == C.TRACK_TYPE_VIDEO }) return
         val format = exoPlayer.videoFormat ?: return
@@ -623,6 +632,8 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
         exoPlayer.clearMediaItems()
         if (requested != season to episode) {
             requested = season to episode
+            ahead = null
+            lifecycleScope.launch { app.api.prefetchStop() } // the last episode is not needed any more
             keptSec = 0
             cdnRetries = 0
         }
@@ -764,6 +775,7 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
                 val dur = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
                 val buf = exoPlayer.bufferedPosition.coerceAtLeast(pos)
                 val bufAheadSec = ((buf - pos) / 1000L).coerceAtLeast(0L)
+                val loadedMs = ahead?.takeIf { it.active }?.let { if (it.complete) dur else (it.untilSec * 1000).toLong() } ?: 0L
                 val spd = exoPlayer.playbackParameters.speed
                 val nowStr = hm.format(Date())
                 val endsStr = if (dur > 0) formatEndsAt(dur - pos, spd) else ""
@@ -786,8 +798,6 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
                 }
                 val line2 = buildString {
                     append("Буфер ${bufAheadSec}с")
-                    val spare = prefetchAheadSec.toLong()
-                    if (spare > 60) append(" · в запасе ${spare / 60} мин")
                     if (aInfo.isNotBlank()) append(" · $aInfo")
                     append(lvlLbl)
                 }
@@ -824,7 +834,8 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
                     it.copy(
                         positionMs = pos,
                         durationMs = dur,
-                        bufferedMs = buf,
+                        bufferedMs = maxOf(buf, loadedMs),
+                        loadedText = loadedText(ahead, loadedMs - pos),
                         clockText = nowStr,
                         endsAtText = endsStr,
                         statsLine1 = line1,
@@ -1521,6 +1532,13 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
         afr.restore()
         leveler.release()
         exoPlayer.release()
+    }
+
+    private fun loadedText(state: ReadAhead?, aheadMs: Long): String = when {
+        state?.active != true -> ""
+        state.complete -> "Загружено до конца"
+        aheadMs >= 60_000 -> "Загружено на ${aheadMs / 60_000} мин вперёд"
+        else -> "Загружаю вперёд…"
     }
 
     private fun shortResName(w: Int, h: Int): String = when {

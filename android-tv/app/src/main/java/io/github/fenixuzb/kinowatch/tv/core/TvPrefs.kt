@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 // A phone is often on mobile data: there it is switched on by hand.
-private val PREFETCH_GB = if (BuildConfig.PHONE) 0 else 4
+private val PREFETCH_GB = if (BuildConfig.PHONE) 2 else 4
 
 data class TvSettings(
     val statsMode: String = "bar",          // "bar" | "always" | "off"

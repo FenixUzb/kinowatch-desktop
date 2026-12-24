@@ -19,12 +19,14 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -39,10 +41,12 @@ import io.github.fenixuzb.kinowatch.tv.core.TvPrefs
 import io.github.fenixuzb.kinowatch.tv.data.*
 import io.github.fenixuzb.kinowatch.tv.KinoWatchTvApp
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvActionButton
-import io.github.fenixuzb.kinowatch.tv.ui.components.TvPosterCard
+import io.github.fenixuzb.kinowatch.tv.ui.components.FeedGrid
+import io.github.fenixuzb.kinowatch.tv.ui.components.PosterGrid
+import io.github.fenixuzb.kinowatch.tv.ui.components.rememberFeed
+import io.github.fenixuzb.kinowatch.tv.ui.components.rememberItems
 import io.github.fenixuzb.kinowatch.tv.ui.EDGE
 import io.github.fenixuzb.kinowatch.tv.ui.GRID_GAP
-import io.github.fenixuzb.kinowatch.tv.ui.GRID_POSTER
 import io.github.fenixuzb.kinowatch.tv.ui.PHONE
 import io.github.fenixuzb.kinowatch.tv.ui.theme.KwColors
 import java.util.Locale
@@ -52,34 +56,23 @@ fun SearchScreen(
     api: KinoApi,
     onOpenDetail: (DiscoverItem) -> Unit,
 ) {
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
+    var asked by rememberSaveable { mutableStateOf("") }
     val keyboard = LocalSoftwareKeyboardController.current
-    var results by remember { mutableStateOf<List<DiscoverItem>>(emptyList()) }
-    var searching by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-
     LaunchedEffect(query) {
         val q = query.trim()
-        if (q.length < 2) {
-            results = emptyList()
-            error = null
-            return@LaunchedEffect
-        }
+        if (q == asked) return@LaunchedEffect
         delay(380)
-        searching = true
-        error = null
-        attempt { api.discoverSearch(q, 1) }
-            .onSuccess { results = it }
-            .onFailure { error = failureText(it) }
-        searching = false
+        asked = if (q.length < 2) "" else q
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = EDGE, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
-    ) {
+    val feed = rememberItems(asked) { if (asked.isEmpty()) Page(emptyList(), false) else api.discoverSearch(asked, it) }
+    val hint = when {
+        asked.isNotEmpty() -> "Ничего не найдено по запросу «$asked»"
+        PHONE -> "Введите хотя бы две буквы"
+        else -> "Нажмите OK на строке поиска или используйте голосовой ввод пульта"
+    }
+    PosterGrid(feed, api, hint, onOpenDetail) {
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
@@ -96,304 +89,123 @@ fun SearchScreen(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { if (PHONE) keyboard?.hide() }),
             shape = RoundedCornerShape(16.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = Color.White,
-                unfocusedTextColor = Color.White,
-                focusedContainerColor = KwColors.Card,
-                unfocusedContainerColor = KwColors.BgRaised,
-                focusedBorderColor = KwColors.Accent,
-                unfocusedBorderColor = KwColors.HairlineStrong,
-            ),
+            colors = fieldColors(),
             modifier = Modifier.fillMaxWidth(),
         )
-
-        when {
-            searching -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = KwColors.Accent)
-            }
-            error != null -> Text(error!!, color = KwColors.Error, fontSize = 15.sp)
-            query.trim().length < 2 -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(if (PHONE) "Введите хотя бы две буквы" else "Нажмите OK на строке поиска или используйте голосовой ввод пульта", color = KwColors.TextMuted, fontSize = 16.sp)
-            }
-            results.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Ничего не найдено по запросу «$query»", color = KwColors.TextSecondary, fontSize = 16.sp)
-            }
-            else -> LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = GRID_POSTER),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
-                contentPadding = PaddingValues(bottom = 40.dp, top = 4.dp),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                items(results, key = { it.id }) { item ->
-                    TvPosterCard(
-                        item = item,
-                        imgUrl = api.imgUrl(item.poster),
-                        onClick = { onOpenDetail(item) },
-                    )
-                }
-            }
-        }
     }
 }
 
 @Composable
-fun WatchingScreen(
-    api: KinoApi,
-    onOpenDetail: (DiscoverItem) -> Unit,
-    onQuickPlay: (DiscoverItem) -> Unit,
-) {
-    var mode by remember { mutableStateOf("serials") } // "serials" | "history"
-    var items by remember { mutableStateOf<List<DiscoverItem>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var shown by remember { mutableStateOf("") }
-    var retry by remember { mutableIntStateOf(0) }
+internal fun fieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = Color.White,
+    unfocusedTextColor = Color.White,
+    focusedContainerColor = KwColors.Card,
+    unfocusedContainerColor = KwColors.BgRaised,
+    focusedBorderColor = KwColors.Accent,
+    unfocusedBorderColor = KwColors.HairlineStrong,
+)
+
+/** One line of choices, scrolling sideways when it is longer than the screen. */
+@Composable
+internal fun Choices(options: List<Pair<String, String>>, value: String, onPick: (String) -> Unit) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
+        items(options, key = { it.first }) { (key, label) -> TvActionButton(label, active = value == key, onClick = { onPick(key) }) }
+    }
+}
+
+@Composable
+fun WatchingScreen(api: KinoApi, onOpenDetail: (DiscoverItem) -> Unit) {
+    var mode by rememberSaveable { mutableStateOf("serials") }
     val watchEpoch by KinoWatchTvApp.instance.watchEpoch.collectAsState()
-
-    LaunchedEffect(mode, watchEpoch, retry) {
-        // Refreshing the same list keeps it, and the focus, on screen.
-        if (shown != mode) {
-            items = emptyList()
-            loading = true
-        }
-        error = null
-        attempt {
-            if (mode == "serials") api.discoverWatching(true, "serials", 1)
-            else api.discoverHistory(1)
-        }.onSuccess {
-            items = it
-            shown = mode
-        }.onFailure { if (items.isEmpty()) error = failureText(it) }
-        loading = false
+    val feed = rememberItems(mode, watchEpoch) {
+        if (mode == "subs") api.discoverWatching(true, "serials", it) else api.discoverWatching(false, mode, it)
     }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = EDGE),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            TvActionButton(if (PHONE) "Сериалы" else "Я смотрю (Сериалы)", active = mode == "serials", onClick = { mode = "serials" })
-            TvActionButton(if (PHONE) "История" else "История просмотров", active = mode == "history", onClick = { mode = "history" })
-        }
-
-        if (loading) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = KwColors.Accent)
-            }
-        } else if (error != null) {
-            ListError(error!!) { retry++ }
-        } else if (items.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Список пока пуст", color = KwColors.TextMuted, fontSize = 16.sp)
-            }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = GRID_POSTER),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
-                contentPadding = PaddingValues(bottom = 40.dp, top = 4.dp),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                items(items, key = { "${mode}_${it.id}" }) { item ->
-                    TvPosterCard(
-                        item = item,
-                        imgUrl = api.imgUrl(item.poster),
-                        onClick = { if (mode == "history") onQuickPlay(item) else onOpenDetail(item) },
-                    )
-                }
-            }
-        }
+    PosterGrid(feed, api, if (mode == "subs") "Подписок пока нет" else "Ничего не начато", onOpenDetail) {
+        Choices(listOf("serials" to "Сериалы", "movies" to "Фильмы", "subs" to "Подписки"), mode) { mode = it }
     }
 }
 
 @Composable
-fun CollectionsScreen(
-    api: KinoApi,
-    onOpenDetail: (DiscoverItem) -> Unit,
-) {
-    var collections by remember { mutableStateOf<List<DiscoverCollection>>(emptyList()) }
+fun HistoryScreen(api: KinoApi, onOpenDetail: (DiscoverItem) -> Unit) {
+    val watchEpoch by KinoWatchTvApp.instance.watchEpoch.collectAsState()
+    val feed = rememberItems("history", watchEpoch) { api.discoverHistory(it) }
+    PosterGrid(feed, api, "Вы ещё ничего не смотрели", onOpenDetail, byDay = true)
+}
+
+@Composable
+fun CollectionsScreen(api: KinoApi, onOpenDetail: (DiscoverItem) -> Unit) {
+    var sort by rememberSaveable { mutableStateOf("created-") }
     var selected by remember { mutableStateOf<DiscoverCollection?>(null) }
     BackHandler(enabled = selected != null) { selected = null }
-    var items by remember { mutableStateOf<List<DiscoverItem>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
+    val all = rememberFeed(sort, DiscoverCollection::id) { api.discoverCollections(sort, it) }
 
-    var error by remember { mutableStateOf<String?>(null) }
-    var retry by remember { mutableIntStateOf(0) }
-
-    LaunchedEffect(retry) {
-        loading = true
-        error = null
-        attempt { api.discoverCollections(1) }
-            .onSuccess { collections = it }
-            .onFailure { error = failureText(it) }
-        loading = false
-    }
-
-    LaunchedEffect(selected?.id, retry) {
-        val sel = selected ?: return@LaunchedEffect
-        loading = true
-        error = null
-        items = emptyList()
-        attempt { api.discoverCollectionItems(sel.id, 1) }
-            .onSuccess { items = it }
-            .onFailure { error = failureText(it) }
-        loading = false
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = EDGE),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        if (selected != null) {
+    selected?.let { open ->
+        val feed = rememberItems(open.id) { api.discoverCollectionItems(open.id, it) }
+        PosterGrid(feed, api, "Подборка пуста", onOpenDetail) {
             FlowRow(
                 itemVerticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 TvActionButton("Все подборки", icon = Icons.AutoMirrored.Rounded.ArrowBack, onClick = { selected = null })
-                Text(selected!!.title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text(open.title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             }
-            if (loading) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = KwColors.Accent) }
-            } else if (error != null) {
-                ListError(error!!) { retry++ }
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = GRID_POSTER),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp),
-                    contentPadding = PaddingValues(bottom = 40.dp, top = 4.dp),
-                ) {
-                    items(items, key = { it.id }) { it ->
-                        TvPosterCard(item = it, imgUrl = api.imgUrl(it.poster), onClick = { onOpenDetail(it) })
-                    }
-                }
-            }
-        } else {
-            if (loading) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = KwColors.Accent) }
-            } else if (error != null) {
-                ListError(error!!) { retry++ }
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 260.dp),
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
-                    contentPadding = PaddingValues(bottom = 40.dp, top = 4.dp),
-                ) {
-                    items(collections, key = { it.id }) { col ->
-                        var focused by remember { mutableStateOf(false) }
-                        Box(
-                            modifier = Modifier
-                                .height(150.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(KwColors.Card)
-                                .border(if (focused) 2.5.dp else 1.dp, if (focused) KwColors.Accent else KwColors.Hairline, RoundedCornerShape(16.dp))
-                                .onFocusChanged { focused = it.isFocused }
-                                .rememberedFocus()
-                                .clickable { selected = col },
-                        ) {
-                            AsyncImage(
-                                model = api.imgUrl(col.poster),
-                                contentDescription = col.title,
-                                contentScale = ContentScale.Crop,
-                                alpha = 0.65f,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(Color(0x6606080C))
-                                    .padding(16.dp),
-                                contentAlignment = Alignment.BottomStart,
-                            ) {
-                                Text(col.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 2)
-                            }
-                        }
-                    }
-                }
-            }
+        }
+        return
+    }
+    FeedGrid(
+        all,
+        "Подборок пока нет",
+        minSize = 260.dp,
+        header = {
+            Choices(listOf("created-" to "Новые", "views-" to "Популярные", "watchers-" to "Просматриваемые"), sort) { sort = it }
+        },
+    ) { collections ->
+        items(collections, key = { it.id }) { col -> CollectionCard(col, api.imgUrl(col.poster)) { selected = col } }
+    }
+}
+
+@Composable
+private fun CollectionCard(col: DiscoverCollection, poster: String, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Box(
+        modifier = Modifier
+            .height(150.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(KwColors.Card)
+            .border(if (focused) 2.5.dp else 1.dp, if (focused) KwColors.Accent else KwColors.Hairline, RoundedCornerShape(16.dp))
+            .onFocusChanged { focused = it.isFocused }
+            .rememberedFocus()
+            .clickable(onClick = onClick),
+    ) {
+        AsyncImage(
+            model = poster,
+            contentDescription = col.title,
+            contentScale = ContentScale.Crop,
+            alpha = 0.65f,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(
+            modifier = Modifier.fillMaxSize().background(Color(0x6606080C)).padding(16.dp),
+            contentAlignment = Alignment.BottomStart,
+        ) {
+            Text(col.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 2)
         }
     }
 }
 
 @Composable
-fun BookmarksScreen(
-    api: KinoApi,
-    onOpenDetail: (DiscoverItem) -> Unit,
-) {
-    var folders by remember { mutableStateOf<List<DiscoverBookmark>>(emptyList()) }
-    var selectedId by remember { mutableStateOf("") }
-    var items by remember { mutableStateOf<List<DiscoverItem>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
-
-    var error by remember { mutableStateOf<String?>(null) }
-    var retry by remember { mutableIntStateOf(0) }
-
-    LaunchedEffect(retry) {
-        loading = true
-        error = null
-        attempt { api.discoverBookmarks() }
-            .onSuccess {
-                folders = it
-                if (selectedId.isBlank()) selectedId = it.firstOrNull()?.id.orEmpty()
-            }
-            .onFailure { error = failureText(it) }
-        loading = false
+fun BookmarksScreen(api: KinoApi, onOpenDetail: (DiscoverItem) -> Unit) {
+    val folders = rememberFeed("folders", DiscoverBookmark::id) { Page(api.discoverBookmarks(), false) }
+    if (folders.items.isEmpty()) {
+        FeedGrid(folders, "Закладок пока нет") { }
+        return
     }
-
-    LaunchedEffect(selectedId, retry) {
-        if (selectedId.isBlank()) return@LaunchedEffect
-        loading = true
-        error = null
-        items = emptyList()
-        attempt { api.discoverBookmarkItems(selectedId, 1) }
-            .onSuccess { items = it }
-            .onFailure { error = failureText(it) }
-        loading = false
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = EDGE),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(folders, key = { it.id }) { f ->
-                TvActionButton(
-                    text = "${f.title} (${f.count})",
-                    active = selectedId == f.id,
-                    onClick = { selectedId = f.id },
-                )
-            }
-        }
-
-        if (loading) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = KwColors.Accent) }
-        } else if (error != null) {
-            ListError(error!!) { retry++ }
-        } else if (items.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("В этой папке пока пусто", color = KwColors.TextMuted, fontSize = 16.sp)
-            }
-        } else {
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = GRID_POSTER),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
-                contentPadding = PaddingValues(bottom = 40.dp, top = 4.dp),
-            ) {
-                items(items, key = { it.id }) { it ->
-                    TvPosterCard(item = it, imgUrl = api.imgUrl(it.poster), onClick = { onOpenDetail(it) })
-                }
-            }
-        }
+    var picked by rememberSaveable { mutableStateOf("") }
+    val open = folders.items.firstOrNull { it.id == picked } ?: folders.items.first()
+    val feed = rememberItems(open.id) { api.discoverBookmarkItems(open.id, it) }
+    PosterGrid(feed, api, "В этой папке пока пусто", onOpenDetail) {
+        Choices(folders.items.map { it.id to "${it.title} (${it.count})" }, open.id) { picked = it }
     }
 }
 
@@ -489,6 +301,9 @@ fun SettingsScreen(
     var ram by remember { mutableStateOf<RamStats?>(null) }
     var probes by remember { mutableStateOf<Map<String, SpeedtestProbe>>(emptyMap()) }
     var probing by remember { mutableStateOf(false) }
+
+    val context = LocalContext.current
+    val freeGb = remember { String.format(Locale.US, "%.1f", context.cacheDir.usableSpace / 1e9) }
 
     LaunchedEffect(Unit) {
         user = runCatching { api.kpUser() }.getOrNull()
@@ -608,9 +423,10 @@ fun SettingsScreen(
         // Read-ahead on storage
         item {
             SettingsCard(
-                title = "Догрузка серии на накопитель",
-                subtitle = "Качает серию наперёд, чтобы досмотреть без интернета. Просмотренное сразу удаляется, после выхода из плеера ничего не остаётся" +
-                    if (PHONE) ". В мобильной сети расходует трафик" else "",
+                title = "Загрузка серии вперёд",
+                subtitle = "Пока вы смотрите, серия качается целиком на накопитель: в оперативную память она не поместится. " +
+                    "Полоса и надпись в плеере показывают, сколько уже загружено. Просмотренное сразу удаляется. " +
+                    "Свободно ${freeGb} ГБ, занимается не больше половины" + if (PHONE) ". Только по Wi-Fi" else "",
                 action = {
                     TvActionButton(
                         text = if (settings.prefetchGb > 0) "До ${settings.prefetchGb} ГБ" else "Выключено",
@@ -787,10 +603,10 @@ fun SettingsScreen(
             val usedMb = ram?.let { (it.imgUsedBytes + it.apiUsedBytes) / (1024.0 * 1024.0) } ?: 0.0
             val maxMb = ram?.let { (it.imgMaxBytes + it.apiMaxBytes) / (1024.0 * 1024.0) } ?: 60.0
             SettingsCard(
-                title = "Кэш в памяти",
+                title = "Память для афиш и списков",
                 subtitle = String.format(
                     Locale.US,
-                    "Занято %.1f / %.0f МБ · Зеркало: %s · Версия %s",
+                    "Занято %.1f из %.0f МБ. Серии здесь не хранятся · Зеркало: %s · Версия %s",
                     usedMb,
                     maxMb,
                     ram?.activeMirror ?: "kino.watch",
@@ -798,7 +614,7 @@ fun SettingsScreen(
                 ),
                 action = {
                     TvActionButton(
-                        text = "Очистить RAM",
+                        text = "Очистить",
                         icon = Icons.Rounded.CleaningServices,
                         onClick = {
                             scope.launch {

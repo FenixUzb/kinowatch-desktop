@@ -29,6 +29,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import io.github.fenixuzb.kinowatch.tv.data.DiscoverItem
 import io.github.fenixuzb.kinowatch.tv.data.KinoApi
+import io.github.fenixuzb.kinowatch.tv.data.Page
 import io.github.fenixuzb.kinowatch.tv.data.attempt
 import io.github.fenixuzb.kinowatch.tv.data.failureText
 import io.github.fenixuzb.kinowatch.tv.KinoWatchTvApp
@@ -53,6 +54,8 @@ enum class HomeCategory(val label: String) {
     CARTOONS("Мультфильмы"),
     ANIME("Аниме"),
     DOCS("Документальные"),
+    SHOWS("ТВ шоу"),
+    CONCERTS("Концерты"),
 }
 
 @Composable
@@ -334,8 +337,8 @@ private val shelfEpochs = mutableMapOf<HomeCategory, Int>()
 /** The shelves, and whether every one of them loaded. */
 private suspend fun loadCategoryShelves(api: KinoApi, cat: HomeCategory): Pair<List<ShelfData>, Boolean> = coroutineScope {
     var failure: Throwable? = null
-    suspend fun safe(block: suspend () -> List<DiscoverItem>): List<DiscoverItem> =
-        attempt { block() }.getOrElse {
+    suspend fun safe(block: suspend () -> Page<DiscoverItem>): List<DiscoverItem> =
+        attempt { block().items }.getOrElse {
             failure = it
             emptyList()
         }
@@ -350,6 +353,19 @@ private suspend fun loadCategoryShelves(api: KinoApi, cat: HomeCategory): Pair<L
                 if (size >= 14) break
             }
         }
+    }
+
+    suspend fun charts(type: String, name: String): List<ShelfData> {
+        val hot = async { safe { api.discoverTop("hot", type) } }
+        val fresh = async { safe { api.discoverTop("fresh", type) } }
+        val popular = async { safe { api.discoverTop("popular", type) } }
+        val best = async { safe { api.discoverItems(type = type, sort = "rating-") } }
+        return listOf(
+            ShelfData("hot_$type", "Сейчас в тренде", hot.await()),
+            ShelfData("fresh_$type", "Новые $name", fresh.await()),
+            ShelfData("popular_$type", "Популярные $name", popular.await()),
+            ShelfData("best_$type", "Лучшие $name", best.await()),
+        )
     }
 
     val shelves = when (cat) {
@@ -438,6 +454,9 @@ private suspend fun loadCategoryShelves(api: KinoApi, cat: HomeCategory): Pair<L
                 ShelfData("best_docs", "Лучшие документальные", best.await()),
             )
         }
+
+        HomeCategory.SHOWS -> charts("tvshow", "ТВ шоу")
+        HomeCategory.CONCERTS -> charts("concert", "концерты")
     }.filter { it.items.isNotEmpty() }
     failure?.let { if (shelves.isEmpty()) throw it }
     shelves to (failure == null)

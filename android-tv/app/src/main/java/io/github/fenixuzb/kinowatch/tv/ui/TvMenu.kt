@@ -47,13 +47,7 @@ import java.util.Locale
 
 /** Always at hand in the middle of the header; everything else is in the side menu. */
 private val CENTRE = listOf(TvNavTab.MOVIES, TvNavTab.SERIALS, TvNavTab.WATCHING)
-private val CORNER = listOf(TvNavTab.SEARCH, TvNavTab.BOOKMARKS, TvNavTab.SETTINGS)
-
-private val MENU = listOf(
-    listOf(TvNavTab.SEARCH, TvNavTab.PICK, TvNavTab.WATCHING, TvNavTab.BOOKMARKS),
-    listOf(TvNavTab.MOVIES, TvNavTab.SERIALS, TvNavTab.CARTOONS, TvNavTab.ANIME, TvNavTab.UHD_4K, TvNavTab.DOCS),
-    listOf(TvNavTab.COLLECTIONS, TvNavTab.TV, TvNavTab.SETTINGS),
-)
+private val CORNER = listOf(TvNavTab.SEARCH, TvNavTab.HISTORY, TvNavTab.BOOKMARKS, TvNavTab.SETTINGS)
 
 @Composable
 fun TvTopHeader(
@@ -79,34 +73,34 @@ fun TvTopHeader(
     }
     fun focusOf(tab: TvNavTab) = if (tab == activeTab) Modifier.focusRequester(openTab) else Modifier
 
-    Box(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(Color(0xDD080B11))
             .padding(horizontal = EDGE, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             HeaderKey(Icons.Rounded.Menu, "Меню", selected = false, onClick = onOpenMenu)
             Spacer(Modifier.width(14.dp))
             Text("KINOWATCH", color = KwColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
         }
 
         Row(
-            Modifier.align(Alignment.Center),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // A section opened from the menu joins the middle while it is open.
             val shown = if (activeTab in CENTRE || activeTab in CORNER) CENTRE else CENTRE + activeTab
             shown.forEach { tab ->
                 key(tab) {
-                    TvTabPill(tab.label, selected = tab == activeTab, onClick = { onSelectTab(tab) }, modifier = focusOf(tab))
+                    TvTabPill(tab.short, selected = tab == activeTab, onClick = { onSelectTab(tab) }, modifier = focusOf(tab))
                 }
             }
         }
 
         Row(
-            Modifier.align(Alignment.CenterEnd),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -177,7 +171,7 @@ fun TvSideMenu(api: KinoApi, activeTab: TvNavTab, onSelect: (TvNavTab) -> Unit, 
                 .graphicsLayer { translationX = (shown.value - 1f) * size.width }
                 .fillMaxHeight()
                 .padding(10.dp)
-                .width(250.dp)
+                .width(334.dp)
                 .clip(RoundedCornerShape(24.dp))
                 .background(Color(0xFF10151E))
                 .border(1.dp, KwColors.HairlineStrong, RoundedCornerShape(24.dp))
@@ -185,8 +179,17 @@ fun TvSideMenu(api: KinoApi, activeTab: TvNavTab, onSelect: (TvNavTab) -> Unit, 
                 .padding(12.dp),
         ) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                MENU.forEachIndexed { i, group ->
-                    if (i > 0) Box(Modifier.padding(horizontal = 14.dp, vertical = 6.dp).fillMaxWidth().height(1.dp).background(KwColors.Hairline))
+                (listOf("" to listOf(TvNavTab.SEARCH)) + MENU).forEach { (title, group) ->
+                    if (title.isNotEmpty()) {
+                        Text(
+                            title.uppercase(),
+                            color = KwColors.TextMuted,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp,
+                            modifier = Modifier.padding(start = 14.dp, top = 14.dp, bottom = 5.dp),
+                        )
+                    }
                     group.forEach { tab ->
                         MenuItem(
                             tab = tab,
