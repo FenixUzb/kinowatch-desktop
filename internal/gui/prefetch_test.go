@@ -3,6 +3,7 @@ package gui
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -177,5 +178,86 @@ func TestPrefetchRejectsForeignLinksAndCanBeOff(t *testing.T) {
 	p, _ := newTestPrefetcher(0)
 	if st := p.update([]string{prefetchList}, 0); st.Active {
 		t.Fatal("a zero limit still started")
+	}
+}
+
+func TestPrefetchBacksOffInsteadOfSweepingTheEpisode(t *testing.T) {
+	p, cdn := newTestPrefetcher(1 << 20)
+	cdn.down.Store(true)
+	p.remember(prefetchList, vod(20))
+	defer p.stop()
+	p.update([]string{prefetchList}, 0)
+	time.Sleep(300 * time.Millisecond)
+	cdn.mu.Lock()
+	defer cdn.mu.Unlock()
+	total := 0
+	for _, n := range cdn.calls {
+		total += n
+	}
+	if total > prefetchWorkers {
+		t.Fatalf("%d requests to a dead CDN in the first moment", total)
+	}
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// The whole chain as the player drives it: playlist through /api/hls, then the
+// read-ahead request with the rewritten link, then the network goes away.
+func TestPrefetchThroughTheHandlers(t *testing.T) {
+	var down atomic.Bool
+	s := &Server{hlsKey: randomKey(32), hlsSem: make(chan struct{}, 6), settings: &settingsStore{}}
+	s.hlsClientCached = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		if down.Load() {
+			return nil, errors.New("offline")
+		}
+		body, ctype := strings.Repeat("v", 64), "video/mp2t"
+		if strings.HasSuffix(r.URL.Path, ".m3u8") {
+			body, ctype = vod(4), "application/vnd.apple.mpegurl"
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK, ContentLength: int64(len(body)),
+			Header: http.Header{"Content-Type": {ctype}},
+			Body:   io.NopCloser(strings.NewReader(body)), Request: r,
+		}, nil
+	})}
+	t.Setenv("KINOWATCH_PREFETCH_MB", "16")
+	s.prefetch = newPrefetcher(s.fetchSegment, s.prefetchLimit)
+	defer s.prefetch.stop()
+
+	get := func(link string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		s.handleHLSProxy(w, httptest.NewRequest(http.MethodGet, link, nil))
+		return w
+	}
+	listLink := s.proxiedHLSURL(prefetchList)
+	manifest := get(listLink).Body.String()
+	var links []string
+	for _, line := range strings.Split(manifest, "\n") {
+		if strings.HasPrefix(line, "/api/hls?") {
+			links = append(links, line)
+		}
+	}
+	if len(links) != 4 {
+		t.Fatalf("manifest links = %d\n%s", len(links), manifest)
+	}
+
+	w := httptest.NewRecorder()
+	s.handlePrefetch(w, httptest.NewRequest(http.MethodPost, "/api/hls/prefetch",
+		strings.NewReader(`{"playlists":["http://127.0.0.1:1`+strings.ReplaceAll(listLink, "&", "\\u0026")+`"],"position":0}`)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("prefetch: HTTP %d %s", w.Code, w.Body)
+	}
+	waitStatus(t, s.prefetch, func(st prefetchStatus) bool { return st.Complete })
+
+	down.Store(true)
+	for i, link := range links {
+		if res := get(link); res.Code != http.StatusOK || res.Body.Len() != 64 {
+			t.Fatalf("segment %d offline: HTTP %d, %d bytes", i, res.Code, res.Body.Len())
+		}
+	}
+	if res := get(listLink); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "/api/hls?") {
+		t.Fatalf("playlist offline: HTTP %d", res.Code)
 	}
 }

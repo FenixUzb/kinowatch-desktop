@@ -1520,10 +1520,11 @@ export function Player({
       showActionOsd(`${tRef.current("Intro")}: ${fmtTime(known.start)}–${fmtTime(known.end)}`);
       return;
     }
+    if (!skipLookupDone) return; // where the intro is may still arrive
     const sec = introSecRef.current;
     setIntroSkipped(true);
     skip(sec, `+${sec}с · ${tRef.current("Intro")}`);
-  }, [activeDbSkipSeg, skipSegs, skip, showActionOsd, showChrome]);
+  }, [activeDbSkipSeg, skipSegs, skipLookupDone, skip, showActionOsd, showChrome]);
 
   // ---- keyboard shortcuts (layout-independent via e.code) -------------------
   useEffect(() => {
@@ -1834,6 +1835,7 @@ export function Player({
     let alive = true;
     let retries = 0;
     let cdnRefreshes = 0;
+    let lastFaultAt = 0;
     let cdnTimer: number | undefined;
     let hls: Hls | null = null;
     const video = videoRef.current;
@@ -2016,8 +2018,12 @@ export function Player({
             maybeStart();
           }
         });
+        // Retries come back only after a quiet minute, so that a fault which
+        // lets single fragments through still ends.
         if ((Hls.Events as any).FRAG_BUFFERED) {
           hls.on((Hls.Events as any).FRAG_BUFFERED, () => {
+            setCdnRetrying(false);
+            if (Date.now() - lastFaultAt < 60_000) return;
             retries = 0;
             cdnRefreshes = 0;
           });
@@ -2057,6 +2063,7 @@ export function Player({
         hls.on(Hls.Events.ERROR, (_evt, data) => {
           if (!data.fatal || !hls) return;
           const httpCode = (data as any)?.response?.code || 0;
+          lastFaultAt = Date.now();
           // A lost connection is no reason to drop what can still be watched.
           if (data.type === Hls.ErrorTypes.NETWORK_ERROR && httpCode !== 403 && inHand() > 15) {
             retryLater();
@@ -2115,13 +2122,11 @@ export function Player({
                     start(fresh.playUrl, resumePos);
                   })
                   .catch(() => {
-                    if (alive && inHand() > 15) {
-                      setCdnRetrying(false);
-                      retryLater();
-                    } else if (alive) {
-                      setCdnRetrying(false);
-                      setError(tRef.current("Playback error — try reopening."));
-                    }
+                    // No network at all: wait for it rather than give up.
+                    if (!alive) return;
+                    cdnRefreshes--;
+                    setCdnRetryMsg("Нет соединения — жду сеть…");
+                    retryLater();
                   }),
               );
             }, shouldFailover ? 1200 : 2500);

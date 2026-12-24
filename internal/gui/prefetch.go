@@ -27,7 +27,7 @@ import (
 
 const (
 	// Fewer than the proxy's fetch slots, so the player always finds one free.
-	prefetchWorkers = 4
+	prefetchWorkers = 3
 	// A session nobody has asked about for this long belongs to a closed tab.
 	prefetchIdle        = 5 * time.Minute
 	prefetchSegTimeout  = 90 * time.Second
@@ -78,8 +78,10 @@ type prefetcher struct {
 	used    int64
 	pos     float64
 	seen    time.Time
-	fails   map[string]int
-	retryAt map[string]time.Time
+	// One back-off for the session: when the CDN or the network fails, the
+	// workers must not walk the whole episode trying every other segment.
+	fails   int
+	retryAt time.Time
 	ctx     context.Context
 	cancel  context.CancelFunc
 	wake    chan struct{}
@@ -158,7 +160,7 @@ func (p *prefetcher) update(lists []string, pos float64) prefetchStatus {
 				delete(p.entries, k)
 			}
 		}
-		p.fails, p.retryAt = map[string]int{}, map[string]time.Time{}
+		p.fails, p.retryAt = 0, time.Time{}
 	}
 	if p.cancel == nil {
 		p.ctx, p.cancel = context.WithCancel(context.Background())
@@ -226,12 +228,14 @@ func (p *prefetcher) work(ctx context.Context) {
 }
 
 func (p *prefetcher) nextLocked() (prefetchSeg, bool) {
-	now := time.Now()
+	if time.Now().Before(p.retryAt) {
+		return prefetchSeg{}, false
+	}
 	for _, g := range p.segs {
 		if !g.always && g.end <= p.pos {
 			continue
 		}
-		if _, ok := p.entries[g.key()]; ok || now.Before(p.retryAt[g.key()]) {
+		if _, ok := p.entries[g.key()]; ok {
 			continue
 		}
 		if p.used >= p.limit() && !p.evictLocked() {
@@ -277,13 +281,13 @@ func (p *prefetcher) load(ctx context.Context, g prefetchSeg, e *prefetchEntry) 
 	}
 	if err != nil {
 		delete(p.entries, key)
-		p.fails[key]++
-		p.retryAt[key] = time.Now().Add(min(time.Duration(p.fails[key])*2*time.Second, 30*time.Second))
+		p.fails++
+		p.retryAt = time.Now().Add(min(time.Duration(p.fails)*2*time.Second, 30*time.Second))
 		return
 	}
 	e.data, e.ctype, e.ready = data, ctype, true
 	p.used += int64(len(data))
-	delete(p.fails, key)
+	p.fails, p.retryAt = 0, time.Time{}
 }
 
 // get returns a segment of the current session, waiting for a download already
@@ -429,7 +433,13 @@ func (s *Server) prefetchLimit() int64 {
 	if runtime.GOOS == "android" {
 		return 0
 	}
-	return int64(s.settings.get().RamBufferLimitMB) << 20
+	limit := int64(s.settings.get().RamBufferLimitMB) << 20
+	// Never more than half of what the computer has to spare (counting what the
+	// read-ahead already holds as spare).
+	if free := freeRAM(); free > 0 && s.prefetch != nil {
+		limit = min(limit, (free+s.prefetch.used)/2)
+	}
+	return limit
 }
 
 // fetchSegment downloads one whole segment into memory.
