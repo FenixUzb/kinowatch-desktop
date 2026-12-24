@@ -14,6 +14,7 @@ data class TvSettings(
     val preferredQuality: String = "",      // "" (Auto 4K) | "2160p" | "1080p" | "720p"
     val subSize: String = "md",             // "sm" | "md" | "lg"
     val hideAnimeOnHome: Boolean = false,
+    val prefetchGb: Int = 4,                // read-ahead on the TV's storage, 0 = off
 )
 
 class TvPrefs(context: Context) {
@@ -30,6 +31,7 @@ class TvPrefs(context: Context) {
         preferredQuality = sp.getString("preferred_quality", "") ?: "",
         subSize = sp.getString("sub_size", "md") ?: "md",
         hideAnimeOnHome = sp.getBoolean("hide_anime", false),
+        prefetchGb = sp.getInt("prefetch_gb", 4),
     )
 
     fun update(transform: (TvSettings) -> TvSettings) {
@@ -44,6 +46,7 @@ class TvPrefs(context: Context) {
             .putString("preferred_quality", next.preferredQuality)
             .putString("sub_size", next.subSize)
             .putBoolean("hide_anime", next.hideAnimeOnHome)
+            .putInt("prefetch_gb", next.prefetchGb)
             .apply()
     }
 
@@ -60,6 +63,17 @@ class TvPrefs(context: Context) {
             .putString("audio_$itemId", audioKey)
             .putString("audio_global", audioKey)
             .apply()
+    }
+
+    // Per title; an empty string means "off" or "auto" was chosen.
+    fun getRememberedSub(itemId: String): String? = sp.getString("sub_$itemId", null)
+    fun setRememberedSub(itemId: String, label: String) {
+        sp.edit().putString("sub_$itemId", label).apply()
+    }
+
+    fun getRememberedQuality(itemId: String): String? = sp.getString("quality_$itemId", null)
+    fun setRememberedQuality(itemId: String, label: String) {
+        sp.edit().putString("quality_$itemId", label).apply()
     }
 
     fun getPlaybackSpeed(): Float = sp.getFloat("playback_speed", 1.0f).coerceIn(0.25f, 2.0f)

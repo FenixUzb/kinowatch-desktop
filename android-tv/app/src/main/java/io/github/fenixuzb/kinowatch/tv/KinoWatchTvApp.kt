@@ -10,6 +10,12 @@ import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import okhttp3.OkHttpClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import io.github.fenixuzb.kinowatch.tv.core.GoCoreManager
 import io.github.fenixuzb.kinowatch.tv.core.TvPrefs
 import io.github.fenixuzb.kinowatch.tv.data.KinoApi
@@ -32,6 +38,23 @@ class KinoWatchTvApp : Application(), SingletonImageLoader.Factory {
             .writeTimeout(30, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
+    }
+
+    /** Outlives the screens: a progress mark must not die with the player. */
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    @Volatile
+    var pendingSave: Job? = null
+
+    /** Bumped after something was watched; screens reload what they show. */
+    val watchEpoch = MutableStateFlow(0)
+
+    fun playerClosed() {
+        val save = pendingSave
+        appScope.launch {
+            save?.join()
+            watchEpoch.value++
+        }
     }
 
     override fun onCreate() {

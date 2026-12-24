@@ -273,6 +273,20 @@ class KinoApi(
         runCatching { postJson("/api/discover/marktime", body) }
     }
 
+    /** Seconds of video held ahead on storage, see internal/gui/prefetch.go. */
+    suspend fun prefetchFollow(limitMb: Long): Double? = runCatching {
+        postJson("/api/hls/prefetch", JSONObject().put("follow", true).put("limitMb", limitMb))
+            .optDouble("aheadSec", 0.0)
+    }.getOrNull()
+
+    suspend fun prefetchStop() {
+        runCatching {
+            withContext(Dispatchers.IO) {
+                http.newCall(Request.Builder().url("${baseUrl()}/api/hls/prefetch").delete().build()).execute().close()
+            }
+        }
+    }
+
     suspend fun clearItemHistory(id: String) {
         runCatching { postJson("/api/discover/history/clear", JSONObject().put("id", id)) }
     }
