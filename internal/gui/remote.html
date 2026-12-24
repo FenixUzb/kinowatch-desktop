@@ -85,6 +85,7 @@ function say(text) { $("msg").textContent = text; $("msg").hidden = false; clear
 async function call(path, body) {
   const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : undefined);
   const o = await r.json().catch(() => ({}));
+  if (r.status === 401) throw new Error(/kino\.watch/.test(o.error || "") ? "Сначала войдите в kino.watch на телевизоре" : "Отсканируйте QR-код на телевизоре ещё раз");
   if (!r.ok) throw new Error(o.error || "Телевизор не ответил");
   return o;
 }

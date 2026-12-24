@@ -14,6 +14,12 @@ You need a kino.watch account with an active subscription. This is a hobby proje
 - **Player.** Choice of voiceover, subtitles and quality, playback speed, intro skipping, volume leveling, a backup video server.
 - **Downloads.** Whole films and series with the voiceovers and subtitles you pick. Each episode can be paused or retried, and the queue survives a restart.
 - **Finish without internet.** The player downloads the episode ahead: into memory on a computer, onto storage on a TV, where watched parts are deleted as you go.
+- **Seek previews.** A frame above the bar shows where you are seeking to, on the computer and on the TV.
+- **What to watch?** Two questions, about time and mood, and three titles in reply.
+- **Phone remote.** Search from the phone, play on the TV, pause, seek and switch audio. What you started on the computer goes on on the TV. Switch it on in the TV settings; it works on the home network while the TV app is open.
+- **Watch together.** Pause, seeking and episode changes are repeated on a second screen on the same home network.
+- **Sharper picture.** "Clarity" and "Anime" modes for older shows, computed on the graphics card.
+- **"Continue watching" on the Android TV home screen.** An episode starts with one press, if the launcher supports that row.
 - **Stop after N episodes**, and watched marks in the library.
 - **Memory buffer.** An episode is assembled in RAM and written to disk once. You set the limit; anything above it goes to disk.
 - **Library.** Everything you downloaded on one page. Deleting removes only files the app itself downloaded.

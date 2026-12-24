@@ -15,6 +15,9 @@ data class TvSettings(
     val subSize: String = "md",             // "sm" | "md" | "lg"
     val hideAnimeOnHome: Boolean = false,
     val prefetchGb: Int = 4,                // read-ahead on the TV's storage, 0 = off
+    val remoteEnabled: Boolean = false,     // phone remote and shared room, open to the home network
+    val seekPreview: Boolean = true,        // pictures over the seek bar
+    val launcherRow: Boolean = true,        // "Continue watching" on the TV's home screen
 )
 
 class TvPrefs(context: Context) {
@@ -32,6 +35,9 @@ class TvPrefs(context: Context) {
         subSize = sp.getString("sub_size", "md") ?: "md",
         hideAnimeOnHome = sp.getBoolean("hide_anime", false),
         prefetchGb = sp.getInt("prefetch_gb", 4),
+        remoteEnabled = sp.getBoolean("remote_enabled", false),
+        seekPreview = sp.getBoolean("seek_preview", true),
+        launcherRow = sp.getBoolean("launcher_row", true),
     )
 
     fun update(transform: (TvSettings) -> TvSettings) {
@@ -47,6 +53,9 @@ class TvPrefs(context: Context) {
             .putString("sub_size", next.subSize)
             .putBoolean("hide_anime", next.hideAnimeOnHome)
             .putInt("prefetch_gb", next.prefetchGb)
+            .putBoolean("remote_enabled", next.remoteEnabled)
+            .putBoolean("seek_preview", next.seekPreview)
+            .putBoolean("launcher_row", next.launcherRow)
             .apply()
     }
 

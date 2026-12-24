@@ -2,6 +2,7 @@ package io.github.fenixuzb.kinowatch.tv.core
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
@@ -123,6 +124,7 @@ class GoCoreManager(
                 put("KINOWATCH_IMG_CACHE_MB", "48")
                 put("KINOWATCH_API_CACHE_MB", "12")
                 put("KINOWATCH_HLS_CONCURRENCY", "4")
+                put("KINOWATCH_DEVICE_NAME", deviceName())
             }
 
             val proc = pb.start()
@@ -188,6 +190,13 @@ class GoCoreManager(
         }.getOrNull()?.trim().orEmpty()
         val seed = if (androidId.length >= 8) "kinowatch-tv-$androidId" else "kinowatch-tv-${UUID.randomUUID()}"
         idFile.writeText(seed)
+    }
+
+    private fun deviceName(): String {
+        val given = if (Build.VERSION.SDK_INT >= 25) {
+            Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
+        } else null
+        return given?.takeIf { it.isNotBlank() } ?: Build.MODEL ?: "Телевизор"
     }
 
     private fun probeHealth(url: String): Boolean {

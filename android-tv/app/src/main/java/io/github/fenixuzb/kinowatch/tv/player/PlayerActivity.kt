@@ -1,11 +1,15 @@
 package io.github.fenixuzb.kinowatch.tv.player
 
+import android.content.Context
+import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.TypedValue
 import android.view.KeyEvent
+import android.view.TextureView
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -14,6 +18,7 @@ import androidx.activity.compose.setContent
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -39,6 +44,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import io.github.fenixuzb.kinowatch.tv.KinoWatchTvApp
+import io.github.fenixuzb.kinowatch.tv.core.RemotePlayer
+import io.github.fenixuzb.kinowatch.tv.core.RoomClock
+import io.github.fenixuzb.kinowatch.tv.core.RoomState
+import io.github.fenixuzb.kinowatch.tv.core.WatchNextEntry
+import io.github.fenixuzb.kinowatch.tv.core.watchNextStep
+import io.github.fenixuzb.kinowatch.tv.data.RemoteCommand
 import io.github.fenixuzb.kinowatch.tv.data.DiscoverEpisode
 import io.github.fenixuzb.kinowatch.tv.data.episodeToContinue
 import io.github.fenixuzb.kinowatch.tv.data.SkipSegment
@@ -47,9 +58,12 @@ import io.github.fenixuzb.kinowatch.tv.ui.theme.KinoWatchTvTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
+import org.json.JSONArray
+import org.json.JSONObject
 
 @OptIn(UnstableApi::class)
-class PlayerActivity : ComponentActivity() {
+class PlayerActivity : ComponentActivity(), RemotePlayer {
 
     private lateinit var exoPlayer: ExoPlayer
     private lateinit var trackSelector: DefaultTrackSelector
@@ -100,11 +114,25 @@ class PlayerActivity : ComponentActivity() {
     private var prefetchAheadSec = 0.0
     private val nextFocusRequester = FocusRequester()
 
-    @Suppress("DEPRECATION", "UNCHECKED_CAST")
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        enterImmersiveMode()
+    private var poster = ""
+    private var startSec = 0 // asked for by another device
+    private var autoResume = false // go on without asking
 
+    private var scrubJob: Job? = null
+    private var scrubSteps = 0
+    private var scrubAt = 0L
+    private var keyHeld = false
+    private var scrubOpenedBar = false
+    private var previewJob: Job? = null
+    private val preview by lazy {
+        SeekPreview(this, app.httpClient) { ready -> hudState.update { it.copy(scrubFrame = ready) } }
+    }
+
+    private var following = false // the room moves the player, not the viewer
+    private var lastRoomJump = 0L
+
+    @Suppress("DEPRECATION", "UNCHECKED_CAST")
+    private fun readIntent(intent: Intent) {
         itemId = intent.getStringExtra(EXTRA_ITEM_ID).orEmpty()
         baseTitle = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         origTitle = intent.getStringExtra(EXTRA_ORIG_TITLE).orEmpty()
@@ -114,7 +142,55 @@ class PlayerActivity : ComponentActivity() {
         curEpisode = intent.getIntExtra(EXTRA_EPISODE, 0)
         directUrl = intent.getStringExtra(EXTRA_DIRECT_URL).orEmpty()
         episodes = (intent.getSerializableExtra(EXTRA_EPISODES) as? ArrayList<DiscoverEpisode>) ?: emptyList()
+        poster = intent.getStringExtra(EXTRA_POSTER).orEmpty()
+        startSec = intent.getIntExtra(EXTRA_POSITION, 0)
+        autoResume = intent.getBooleanExtra(EXTRA_AUTO_RESUME, false)
+    }
 
+    private fun begin() {
+        if (directUrl.isNotBlank()) {
+            playUrl(directUrl, subtitles = emptyList(), resumeSec = 0)
+        } else if (episodes.isNotEmpty()) {
+            loadEpisode(curSeason, curEpisode)
+        } else {
+            loadQuickStart()
+        }
+    }
+
+    // Another title from the phone or the room while this one is open.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        saveProgressNow(force = true)
+        updateLauncherRow()
+        loadJob?.cancel()
+        playing = null
+        exoPlayer.stop()
+        exoPlayer.clearMediaItems()
+        dropScrub()
+        preview.release()
+        openMenu.value = PlayerMenu.NONE
+        needsQuickStart = false
+        currentStreamInfo = null
+        stopAfter = 0
+        stopReached = false
+        requested = -1 to -1
+        readIntent(intent)
+        hudState.value = PlayerHudState()
+        initHudHeader()
+        begin()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        app.remote.attach(this)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enterImmersiveMode()
+
+        readIntent(intent)
         afr = AfrController(this)
         initExoPlayer()
         initHudHeader()
@@ -172,7 +248,7 @@ class PlayerActivity : ComponentActivity() {
                         onInteract = { showChromeAutoHide() },
                         onBack = { finishCleanly() },
                         onTogglePlay = { togglePlayPause() },
-                        onSeekBy = { seekRelative(it) },
+                        onSeekBy = { scrubBy(if (it < 0) -1 else 1) },
                         onPrevEpisode = { switchEpisodeByDelta(-1) },
                         onNextEpisode = { switchEpisodeByDelta(1) },
                         onSelectEpisode = { ep -> loadEpisode(ep.season, ep.episode) },
@@ -201,6 +277,14 @@ class PlayerActivity : ComponentActivity() {
                             exoPlayer.playWhenReady = true
                             showChromeAutoHide()
                         },
+                        scrubPicture = if (!previewOn()) null else {
+                            {
+                                AndroidView(
+                                    factory = { TextureView(it).also(preview::attach) },
+                                    modifier = Modifier.aspectRatio(preview.aspect),
+                                )
+                            }
+                        },
                     )
                 }
             }
@@ -208,13 +292,7 @@ class PlayerActivity : ComponentActivity() {
 
         startTelemetryLoop()
         startPrefetchLoop()
-        if (directUrl.isNotBlank()) {
-            playUrl(directUrl, subtitles = emptyList(), resumeSec = 0)
-        } else if (episodes.isNotEmpty()) {
-            loadEpisode(curSeason, curEpisode)
-        } else {
-            loadQuickStart()
-        }
+        begin()
     }
 
     // "Continue watching" and the home hero start a title without opening its
@@ -222,7 +300,8 @@ class PlayerActivity : ComponentActivity() {
     private fun loadQuickStart() {
         needsQuickStart = false
         hudState.update { it.copy(error = null, isBuffering = true) }
-        lifecycleScope.launch {
+        loadJob?.cancel()
+        loadJob = lifecycleScope.launch {
             val detail = try {
                 app.api.discoverItem(itemId)
             } catch (c: CancellationException) {
@@ -235,6 +314,13 @@ class PlayerActivity : ComponentActivity() {
                     return@launch
                 }
                 null
+            }
+            detail?.item?.let {
+                if (baseTitle.isBlank()) baseTitle = it.title
+                if (origTitle.isBlank()) origTitle = it.originalTitle
+                if (mediaType.isBlank()) mediaType = it.type
+                if (poster.isBlank()) poster = it.poster
+                if (year == 0) year = it.year
             }
             val all = detail?.seasons?.flatMap { it.episodes }.orEmpty()
             episodes = all
@@ -272,13 +358,13 @@ class PlayerActivity : ComponentActivity() {
     // storage: watched parts are deleted as it goes, and nothing stays behind.
     private fun startPrefetchLoop() {
         val gb = app.prefs.settings.value.prefetchGb
-        if (directUrl.isNotBlank() || gb <= 0) return
+        if (gb <= 0) return
         lifecycleScope.launch {
             var held = 0L
             while (true) {
                 // What the read-ahead already takes still counts as spare.
                 val limitMb = minOf(gb * 1024L, (cacheDir.usableSpace + held) / 2 / (1024 * 1024))
-                if (limitMb > 200) {
+                if (limitMb > 200 && directUrl.isBlank()) {
                     val state = app.api.prefetchFollow(limitMb)
                     prefetchAheadSec = state?.first ?: 0.0
                     held = state?.second ?: 0L
@@ -371,6 +457,16 @@ class PlayerActivity : ComponentActivity() {
             override fun onEvents(player: Player, events: Player.Events) {
                 playerViewRef?.keepScreenOn = player.playWhenReady &&
                     (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = tellRoom()
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int,
+            ) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) tellRoom()
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -542,16 +638,22 @@ class PlayerActivity : ComponentActivity() {
                     baseTitle = stream.title
                     updateHeaderTexts()
                 }
-                val resumeSec = overrideResumeSec ?: stream.resumeTime
-                val askResume = overrideResumeSec == null && resumeSec > 10 &&
-                    (stream.duration <= 0 || resumeSec < stream.duration - 60)
+                val saved = stream.resumeTime.takeIf { it > 10 && (stream.duration <= 0 || it < stream.duration - 60) } ?: 0
+                // A place chosen on the phone beats the room's: the others will follow it.
+                val room = app.remote.clock.takeIf { startSec == 0 && app.remote.shared && it.plays(itemId, season, episode) }
+                val given = room?.position(app.remote.now())?.toInt() ?: overrideResumeSec ?: startSec.takeIf { it > 0 }
+                // Nobody waits for an answer to "continue?" when others are watching.
+                val ask = given == null && !autoResume && !app.remote.shared
+                startSec = 0
+                autoResume = false
 
                 playUrl(
                     url = stream.playUrl,
                     subtitles = stream.subtitles,
-                    resumeSec = overrideResumeSec ?: 0,
-                    askResumeSec = if (askResume) resumeSec else 0,
+                    resumeSec = given ?: if (ask) 0 else saved,
+                    askResumeSec = if (ask) saved else 0,
                 )
+                if (room != null) followRoom(atOnce = true) else tellRoom()
 
                 // Query 4-DB Skip Intro / Credits in background
                 if (season > 0 && episode > 0) {
@@ -606,7 +708,6 @@ class PlayerActivity : ComponentActivity() {
 
         val mediaSource = DefaultMediaSourceFactory(dataSourceFactory).createMediaSource(mediaItem)
 
-        playing = curSeason to curEpisode
         exoPlayer.setMediaSource(mediaSource)
         exoPlayer.prepare()
         if (resumeSec > 0) {
@@ -618,6 +719,8 @@ class PlayerActivity : ComponentActivity() {
         } else {
             exoPlayer.playWhenReady = true
         }
+        // Only now: the steps above are not the viewer's and must not reach the room.
+        playing = curSeason to curEpisode
         leveler.apply(exoPlayer.audioSessionId, app.prefs.settings.value.audioLeveler)
         showChromeAutoHide()
     }
@@ -625,7 +728,10 @@ class PlayerActivity : ComponentActivity() {
     private fun startTelemetryLoop() {
         val hm = SimpleDateFormat("HH:mm", Locale.getDefault())
         lifecycleScope.launch {
+            var tick = 0
             while (true) {
+                if (++tick % 2 == 0) followRoom(atOnce = false)
+                if (tick % 4 == 0) tellPhone()
                 val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
                 val dur = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
                 val buf = exoPlayer.bufferedPosition.coerceAtLeast(pos)
@@ -879,6 +985,7 @@ class PlayerActivity : ComponentActivity() {
         exoPlayer.setPlaybackSpeed(speed)
         app.prefs.setPlaybackSpeed(speed)
         hudState.update { it.copy(speed = speed) }
+        tellRoom()
         showCenterOsd("Скорость: ${formatSpeed(speed)}")
     }
 
@@ -948,6 +1055,186 @@ class PlayerActivity : ComponentActivity() {
     private fun togglePlayPause() {
         if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
         showChromeAutoHide()
+    }
+
+    // ── Seeking with a preview: the arrows move a mark, the video follows it once ──
+    // the viewer stops, or at once on OK.
+    private fun previewOn() = app.prefs.settings.value.seekPreview && directUrl.isBlank() && preview.available
+
+    private fun scrubBy(direction: Int) {
+        val dur = exoPlayer.duration.takeIf { it != C.TIME_UNSET && it > 0 }
+        if (dur == null || playing == null) {
+            seekRelative(direction * 15_000L)
+            return
+        }
+        val now = SystemClock.uptimeMillis()
+        val from = hudState.value.scrubMs
+        if (from != null && keyHeld && now - scrubAt < 90) return // repeats faster than one can follow
+        if (from == null) {
+            scrubSteps = 0
+            scrubOpenedBar = !chromeVisible.value
+            hudState.update { it.copy(scrubFrame = false) }
+        }
+        scrubAt = now
+        val step = when {
+            scrubSteps < 6 -> 15_000L
+            scrubSteps < 16 -> 30_000L
+            else -> 60_000L
+        }
+        scrubSteps++
+        val target = ((from ?: exoPlayer.currentPosition) + direction * step).coerceIn(0L, dur)
+        hudState.update { it.copy(scrubMs = target) }
+        chromeVisible.value = true
+        hideJob?.cancel()
+        previewJob?.cancel()
+        if (previewOn()) preview.show(exoPlayer, target)
+        scrubJob?.cancel()
+        scrubJob = lifecycleScope.launch {
+            delay(700)
+            endScrub(seek = true)
+        }
+    }
+
+    private fun dropScrub() {
+        scrubJob?.cancel()
+        hudState.update { it.copy(scrubMs = null) }
+    }
+
+    private fun endScrub(seek: Boolean) {
+        val target = hudState.value.scrubMs ?: return
+        if (seek) {
+            exoPlayer.seekTo(target)
+            hudState.update { it.copy(positionMs = target) }
+        }
+        dropScrub()
+        // The bar came only for the seeking: without it the arrows seek again at once.
+        if (scrubOpenedBar && exoPlayer.playWhenReady) chromeVisible.value = false else showChromeAutoHide()
+        previewJob?.cancel()
+        previewJob = lifecycleScope.launch {
+            delay(15_000)
+            preview.release()
+        }
+    }
+
+    // ── The phone remote and the shared room, see core/RemoteLink.kt ──
+    override fun plays(id: String, season: Int, episode: Int) =
+        itemId == id && curSeason == season && curEpisode == episode
+
+    override fun onCommand(command: RemoteCommand) {
+        val state = hudState.value
+        if (state.askResumeSec > 0 && command.type in setOf("toggle", "play")) {
+            hudState.update { it.copy(askResumeSec = 0) }
+            exoPlayer.seekTo(state.askResumeSec * 1000L)
+            exoPlayer.play()
+            return
+        }
+        val at = when (command.type) {
+            "seek" -> command.position * 1000
+            "skip" -> exoPlayer.currentPosition + command.position * 1000
+            else -> 0.0
+        }.toLong().coerceIn(0L, exoPlayer.duration.takeIf { it > 0 } ?: Long.MAX_VALUE)
+        when (command.type) {
+            "toggle" -> if (exoPlayer.playWhenReady) exoPlayer.pause() else exoPlayer.play()
+            "play" -> exoPlayer.play()
+            "pause" -> exoPlayer.pause()
+            "seek", "skip" -> exoPlayer.seekTo(at)
+            "next" -> switchEpisodeByDelta(1)
+            "prev" -> switchEpisodeByDelta(-1)
+            "audio" -> state.audioOptions.find { it.id == command.value }?.let(::selectAudioOption)
+            "sub" -> selectSubOption(state.subOptions.find { it.id == command.value })
+            "stop" -> {
+                finishCleanly()
+                return
+            }
+        }
+        showChromeAutoHide()
+        lifecycleScope.launch {
+            delay(150) // the tracks change a moment later
+            tellPhone()
+        }
+    }
+
+    private fun tellPhone() {
+        if (isFinishing) return
+        val s = hudState.value
+        fun tracks(list: List<TrackOption>) = JSONArray(
+            list.map { JSONObject().put("id", it.id).put("label", it.label).put("selected", it.selected) },
+        )
+        app.remote.sendPlayer(
+            JSONObject().put("active", true).put("id", itemId).put("season", curSeason).put("episode", curEpisode)
+                .put("title", s.title).put("subtitle", s.subtitle)
+                .put("paused", !exoPlayer.playWhenReady)
+                .put("position", if (s.askResumeSec > 0) s.askResumeSec else exoPlayer.currentPosition / 1000.0)
+                .put("duration", s.durationMs / 1000.0)
+                .put("hasPrev", s.hasPrev).put("hasNext", s.hasNext)
+                .put("audios", tracks(s.audioOptions)).put("subs", tracks(s.subOptions)),
+        )
+    }
+
+    private fun tellRoom() {
+        val (season, episode) = playing ?: return
+        val s = hudState.value
+        if (following || isFinishing || directUrl.isNotBlank() || s.askResumeSec > 0 ||
+            exoPlayer.playbackState == Player.STATE_ENDED
+        ) {
+            return
+        }
+        app.remote.report(
+            RoomState(
+                id = itemId, season = season, episode = episode, title = baseTitle, type = mediaType,
+                paused = !exoPlayer.playWhenReady, position = exoPlayer.currentPosition / 1000.0, rate = s.speed.toDouble(),
+            ),
+        )
+    }
+
+    override fun followRoom(atOnce: Boolean) {
+        val clock = app.remote.clock
+        val room = clock.state?.takeIf { app.remote.shared }
+        if (hudState.value.together != (room?.members ?: 0)) hudState.update { it.copy(together = room?.members ?: 0) }
+        val (season, episode) = playing ?: return
+        if (room == null || isFinishing || !clock.plays(itemId, season, episode) ||
+            exoPlayer.playbackState == Player.STATE_ENDED || hudState.value.scrubMs != null
+        ) {
+            return
+        }
+        following = true
+        try {
+            hudState.update { it.copy(askResumeSec = 0, speed = room.rate.toFloat()) }
+            if (exoPlayer.playbackParameters.speed != room.rate.toFloat()) exoPlayer.setPlaybackSpeed(room.rate.toFloat())
+            val now = app.remote.now()
+            val target = clock.position(now)
+            val drift = abs(target - exoPlayer.currentPosition / 1000.0)
+            // A slow connection must not turn into endless jumps.
+            if (drift > (if (room.paused) 0.4 else RoomClock.SAME_SECOND) && (atOnce || room.paused || now - lastRoomJump > 10_000)) {
+                lastRoomJump = now
+                exoPlayer.seekTo((target * 1000).toLong())
+            }
+            exoPlayer.playWhenReady = !room.paused
+        } finally {
+            following = false
+        }
+    }
+
+    // What the TV's home screen offers next time.
+    private fun updateLauncherRow() {
+        val (season, episode) = playing ?: return
+        val prefs = app.prefs.settings.value
+        val s = hudState.value
+        if (directUrl.isNotBlank() || prefs.incognito || !prefs.launcherRow || s.askResumeSec > 0) return
+        val position = exoPlayer.currentPosition
+        val duration = exoPlayer.duration
+        val entry = WatchNextEntry(
+            itemId = itemId,
+            title = s.title,
+            episodeTitle = episodes.find { it.season == season && it.episode == episode }?.title.orEmpty(),
+            season = season,
+            episode = episode,
+            poster = poster,
+            positionMs = position,
+            durationMs = duration,
+        )
+        val step = watchNextStep(position, duration, s.creditsSeg?.let { (it.start * 1000).toLong() }, s.nextEpisode)
+        app.appScope.launch { app.watchNext.apply(entry, step) }
     }
 
     private fun seekRelative(deltaMs: Long) {
@@ -1028,6 +1315,20 @@ class PlayerActivity : ComponentActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) {
             val code = event.keyCode
+            keyHeld = event.repeatCount > 0
+            if (hudState.value.scrubMs != null) {
+                when (code) {
+                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_REWIND -> scrubBy(-1)
+                    KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> scrubBy(1)
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> endScrub(seek = true)
+                    KeyEvent.KEYCODE_BACK -> endScrub(seek = false)
+                    else -> {
+                        endScrub(seek = true)
+                        return super.dispatchKeyEvent(event)
+                    }
+                }
+                return true
+            }
             val menuOpen = openMenu.value != PlayerMenu.NONE
             val resumeOpen = hudState.value.askResumeSec > 10
             // A held button must not toggle over and over.
@@ -1083,11 +1384,11 @@ class PlayerActivity : ComponentActivity() {
                 return true
             }
             if (code == KeyEvent.KEYCODE_MEDIA_REWIND) {
-                seekRelative(-15_000L)
+                scrubBy(-1)
                 return true
             }
             if (code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) {
-                seekRelative(15_000L)
+                scrubBy(1)
                 return true
             }
 
@@ -1103,11 +1404,11 @@ class PlayerActivity : ComponentActivity() {
                         return true
                     }
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        seekRelative(-15_000L)
+                        scrubBy(-1)
                         return true
                     }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        seekRelative(15_000L)
+                        scrubBy(1)
                         return true
                     }
                     KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_MENU -> {
@@ -1149,11 +1450,20 @@ class PlayerActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         saveProgressNow(force = true)
+        updateLauncherRow()
+        dropScrub()
+        preview.release()
+        if (isFinishing) app.remote.detach(this)
+        // Leaving with Home pauses the TV, not everybody else.
+        following = true
         exoPlayer.pause()
+        following = false
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        app.remote.detach(this)
+        preview.release()
         app.playerClosed()
         app.appScope.launch { app.api.prefetchStop() }
         afr.restore()
@@ -1249,5 +1559,26 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_EPISODE = "episode"
         const val EXTRA_EPISODES = "episodes"
         const val EXTRA_DIRECT_URL = "direct_url"
+        const val EXTRA_POSTER = "poster"
+        const val EXTRA_POSITION = "position"
+        const val EXTRA_AUTO_RESUME = "auto_resume"
+
+        /** Starts a title known only by its number: from the phone, the room or the launcher. */
+        fun intentFor(
+            context: Context,
+            id: String,
+            season: Int,
+            episode: Int,
+            title: String = "",
+            type: String = "",
+            positionSec: Int = 0,
+        ): Intent = Intent(context, PlayerActivity::class.java)
+            .putExtra(EXTRA_ITEM_ID, id)
+            .putExtra(EXTRA_SEASON, season)
+            .putExtra(EXTRA_EPISODE, episode)
+            .putExtra(EXTRA_TITLE, title)
+            .putExtra(EXTRA_MEDIA_TYPE, type)
+            .putExtra(EXTRA_POSITION, positionSec)
+            .putExtra(EXTRA_AUTO_RESUME, true)
     }
 }

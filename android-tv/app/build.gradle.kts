@@ -13,8 +13,8 @@ android {
         applicationId = "io.github.fenixuzb.kinowatch.tv"
         minSdk = 24
         targetSdk = 37
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
     }
 
     buildTypes {
@@ -81,6 +81,10 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.7.0")
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+
+    // "Continue watching" on the TV's home screen, and the QR code of the remote
+    implementation("androidx.tvprovider:tvprovider:1.1.0")
+    implementation("com.google.zxing:core:3.6.0")
 
     testImplementation("junit:junit:4.13.2")
 }

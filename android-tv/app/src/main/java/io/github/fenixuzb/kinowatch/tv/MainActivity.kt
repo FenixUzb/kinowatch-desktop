@@ -1,6 +1,7 @@
 package io.github.fenixuzb.kinowatch.tv
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -35,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import io.github.fenixuzb.kinowatch.tv.core.CoreState
 import io.github.fenixuzb.kinowatch.tv.data.attempt
@@ -55,6 +57,7 @@ import java.util.Locale
 enum class TvNavTab(val label: String, val icon: ImageVector) {
     MOVIES("Фильмы", Icons.Rounded.Movie),
     SERIALS("Сериалы", Icons.Rounded.LiveTv),
+    PICK("Что посмотреть?", Icons.Rounded.Casino),
     WATCHING("Я смотрю", Icons.Rounded.Visibility),
     UHD_4K("4K", Icons.Rounded.HighQuality),
     CARTOONS("Мультфильмы", Icons.Rounded.ChildCare),
@@ -68,15 +71,45 @@ enum class TvNavTab(val label: String, val icon: ImageVector) {
 }
 
 class MainActivity : ComponentActivity() {
+    // Pressed in the launcher's "Continue watching" row; waits for the core and the sign-in.
+    private val fromLauncher = MutableStateFlow<Uri?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        takeLink(intent)
+    }
+
+    private fun takeLink(intent: Intent) {
+        // Reopened from the recent apps, the activity gets its old intent again.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        intent.data?.takeIf { it.scheme == "kinowatch" && it.lastPathSegment?.toLongOrNull() != null }
+            ?.let { fromLauncher.value = it }
+    }
+
+    private fun openLink(link: Uri) {
+        fromLauncher.value = null
+        startActivity(
+            PlayerActivity.intentFor(
+                this,
+                id = link.lastPathSegment.orEmpty(),
+                season = link.getQueryParameter("season")?.toIntOrNull() ?: 0,
+                episode = link.getQueryParameter("episode")?.toIntOrNull() ?: 0,
+            ),
+        )
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) takeLink(intent)
 
         val app = KinoWatchTvApp.instance
         setContent {
             KinoWatchTvTheme {
+                val link by fromLauncher.collectAsState()
                 TvRootScreen(
                     app = app,
+                    link = link,
+                    onOpenLink = ::openLink,
                     onLaunchPlayer = { detail, season, episode ->
                         launchPlayer(
                             itemId = detail.item.id,
@@ -87,6 +120,7 @@ class MainActivity : ComponentActivity() {
                             season = season,
                             episode = episode,
                             episodes = detail.seasons.flatMap { it.episodes },
+                            poster = detail.item.poster,
                         )
                     },
                     onLaunchQuickItem = { item ->
@@ -99,6 +133,7 @@ class MainActivity : ComponentActivity() {
                             season = item.season,
                             episode = item.episode,
                             episodes = emptyList(),
+                            poster = item.poster,
                         )
                     },
                     onLaunchLiveChannel = { ch ->
@@ -118,6 +153,7 @@ class MainActivity : ComponentActivity() {
         season: Int,
         episode: Int,
         episodes: List<DiscoverEpisode>,
+        poster: String,
     ) {
         val intent = Intent(this, PlayerActivity::class.java).apply {
             putExtra(PlayerActivity.EXTRA_ITEM_ID, itemId)
@@ -128,6 +164,7 @@ class MainActivity : ComponentActivity() {
             putExtra(PlayerActivity.EXTRA_SEASON, season)
             putExtra(PlayerActivity.EXTRA_EPISODE, episode)
             putExtra(PlayerActivity.EXTRA_EPISODES, ArrayList(episodes))
+            putExtra(PlayerActivity.EXTRA_POSTER, poster)
         }
         startActivity(intent)
     }
@@ -147,6 +184,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun TvRootScreen(
     app: KinoWatchTvApp,
+    link: Uri?,
+    onOpenLink: (Uri) -> Unit,
     onLaunchPlayer: (DiscoverDetail, Int, Int) -> Unit,
     onLaunchQuickItem: (DiscoverItem) -> Unit,
     onLaunchLiveChannel: (TvChannel) -> Unit,
@@ -176,6 +215,10 @@ private fun TvRootScreen(
             }
             authChecked = true
         }
+    }
+
+    LaunchedEffect(link, loggedIn, coreState) {
+        if (link != null && loggedIn && coreState is CoreState.Ready) onOpenLink(link)
     }
 
     // Back button behavior on Android TV
@@ -256,6 +299,7 @@ private fun TvRootScreen(
                                     TvNavTab.ANIME -> HomeScreen(app.api, HomeCategory.ANIME, shelfCache, { open(it.id) }, onLaunchQuickItem)
                                     TvNavTab.DOCS -> HomeScreen(app.api, HomeCategory.DOCS, shelfCache, { open(it.id) }, onLaunchQuickItem)
                                     TvNavTab.WATCHING -> WatchingScreen(app.api, { open(it.id) }, onLaunchQuickItem)
+                                    TvNavTab.PICK -> PickScreen(app.api, { open(it.id) })
                                     TvNavTab.COLLECTIONS -> CollectionsScreen(app.api, { open(it.id) })
                                     TvNavTab.BOOKMARKS -> BookmarksScreen(app.api, { open(it.id) })
                                     TvNavTab.SEARCH -> SearchScreen(app.api, { open(it.id) })
