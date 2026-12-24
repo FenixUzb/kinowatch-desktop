@@ -93,6 +93,12 @@ type Server struct {
 	lanSrv   *http.Server
 	lanPort  int
 
+	// Phone remote, paired devices and watching together (remote.go, room.go).
+	remote     *remoteHub
+	room       *room
+	devices    *deviceStore
+	remoteOnly bool // the network listener serves nothing else
+
 	// In-RAM LRU caches for posters (256 MB) and kino.watch API JSON (64 MB).
 	imgCache *ramCache
 	apiCache *ramCache
@@ -114,6 +120,9 @@ func NewServer(version string, static fs.FS) *Server {
 		watches:  newWatchList(),
 		updater:  newUpdateChecker(version),
 		tools:    &toolInstaller{},
+		remote:   newRemoteHub(),
+		room:     newRoom(),
+		devices:  newDeviceStore(),
 		hlsKey:   randomKey(32),
 		hlsSem:   make(chan struct{}, budget("KINOWATCH_HLS_CONCURRENCY", 6, 4)),
 		imgCache: newRAMCache(int64(budget("KINOWATCH_IMG_CACHE_MB", 256, 48)) << 20),
@@ -298,6 +307,7 @@ func (s *Server) routes() {
 	mux.HandleFunc("GET /api/discover/history", s.handleDiscoverHistory)
 	mux.HandleFunc("GET /api/discover/watching", s.handleDiscoverWatching)
 	mux.HandleFunc("GET /api/discover/item", s.handleDiscoverItem)
+	mux.HandleFunc("GET /api/discover/pick", s.handlePick)
 	mux.HandleFunc("GET /api/discover/similar", s.handleDiscoverSimilar)
 	mux.HandleFunc("GET /api/discover/stream", s.handleDiscoverStream)
 	mux.HandleFunc("POST /api/discover/marktime", s.handleDiscoverMarkTime)
@@ -323,6 +333,23 @@ func (s *Server) routes() {
 	mux.HandleFunc("GET /api/device/info", s.handleDeviceInfo)
 	mux.HandleFunc("POST /api/device/server", s.handleDeviceServer)
 	mux.HandleFunc("GET /api/speedtest/probe", s.handleSpeedtestProbe)
+
+	mux.HandleFunc("GET /api/remote/hello", s.handleRemoteHello)
+	mux.HandleFunc("POST /api/remote/code", s.handleRemoteCode)
+	mux.HandleFunc("POST /api/remote/pair", s.handleRemotePair)
+	mux.HandleFunc("GET /api/remote/access", s.handleRemoteAccess)
+	mux.HandleFunc("POST /api/remote/access", s.handleRemoteAccess)
+	mux.HandleFunc("GET /api/remote/poll", s.handleRemotePoll)
+	mux.HandleFunc("GET /api/remote/state", s.handleRemoteState)
+	mux.HandleFunc("POST /api/remote/state", s.handleRemoteReport)
+	mux.HandleFunc("POST /api/remote/command", s.handleRemoteCommand)
+	mux.HandleFunc("GET /api/devices", s.handleDevices)
+	mux.HandleFunc("DELETE /api/devices", s.handleDeviceForget)
+	mux.HandleFunc("POST /api/devices/pair", s.handleDevicePair)
+	mux.HandleFunc("POST /api/devices/open", s.handleDeviceOpen)
+	mux.HandleFunc("GET /api/room", s.handleRoom)
+	mux.HandleFunc("POST /api/room", s.handleRoom)
+	mux.HandleFunc("DELETE /api/room", s.handleRoom)
 
 	mux.HandleFunc("GET /api/ffmpeg", s.handleFFmpeg)
 	mux.HandleFunc("GET /api/network", s.handleNetwork)

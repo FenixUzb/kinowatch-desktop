@@ -171,6 +171,12 @@ func (s *Server) handleHLSProxy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rng := r.Header.Get("Range")
+	// Preview frames load another quality of the same episode. They must not be
+	// taken for the playback position, nor replace what is being read ahead.
+	if r.URL.Query().Get("p") == "1" {
+		s.servePassive(w, r, raw, rng, target)
+		return
+	}
 	if s.prefetch != nil {
 		if data, ctype, ok := s.prefetch.get(r.Context(), raw, rng); ok {
 			writeCachedSegment(w, data, ctype, rng)
@@ -225,6 +231,37 @@ func (s *Server) handleHLSProxy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(w, resp.Body)
+}
+
+// servePassive proxies a request that says nothing about what is being watched;
+// links inside its playlists stay marked the same way.
+func (s *Server) servePassive(w http.ResponseWriter, r *http.Request, raw, rng string, target *url.URL) {
+	resp, err := s.fetchHLS(r.Context(), raw, rng)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	w.Header().Set("Cache-Control", "no-store")
+	if strings.HasSuffix(strings.ToLower(target.Path), ".m3u8") ||
+		strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "mpegurl") {
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+		if err != nil {
+			writeErr(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.WriteString(w, strings.ReplaceAll(s.rewriteManifest(string(body), target), "/api/hls?u=", "/api/hls?p=1&u="))
+		return
+	}
+	for _, h := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"} {
+		if v := resp.Header.Get(h); v != "" {
+			w.Header().Set(h, v)
+		}
+	}
 	w.WriteHeader(resp.StatusCode)
 	_, _ = io.Copy(w, resp.Body)
 }

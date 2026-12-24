@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#080b11">
+<title>Пульт KinoWatch</title>
+<style>
+:root{color-scheme:dark;--bg:#080b11;--card:#141a25;--line:#232c3b;--text:#f2f6fc;--dim:#93a1b5;--accent:#7fbcff}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 system-ui,sans-serif;padding:0 16px calc(24px + env(safe-area-inset-bottom));max-width:560px;margin-inline:auto}
+button,input,select{font:inherit;color:inherit}
+button{border:0;background:var(--card);border-radius:14px;min-height:48px;padding:0 16px;cursor:pointer}
+button:active{background:var(--line)}
+button:disabled{opacity:.35}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 0 12px}
+header b{font-size:17px}
+#status{color:var(--dim);font-size:13px;text-align:right}
+form{display:flex;gap:8px;position:sticky;top:0;background:var(--bg);padding:8px 0;z-index:1}
+input[type=search]{flex:1;min-width:0;height:48px;border:1px solid var(--line);border-radius:14px;background:var(--card);padding:0 14px}
+#now{background:var(--card);border-radius:20px;padding:18px 16px;margin:4px 0 12px}
+#now button{background:#1f2836}
+#title{font-weight:700;font-size:18px;overflow-wrap:anywhere}
+#sub{color:var(--dim);font-size:14px;min-height:20px}
+input[type=range]{width:100%;accent-color:var(--accent);height:36px;margin:6px 0 0}
+.time{display:flex;justify-content:space-between;font-size:13px;color:var(--dim);font-variant-numeric:tabular-nums}
+.keys{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:14px 0}
+.keys button{padding:0;height:56px;font-size:15px}
+#now .main{background:var(--accent);color:#06101d;font-weight:700}
+.tracks{display:grid;gap:8px}
+.tracks label{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--dim)}
+.tracks span{width:84px;flex:none}
+select{flex:1;min-width:0;height:44px;border:1px solid var(--line);border-radius:12px;background:#1f2836;padding:0 10px;color:var(--text)}
+h2{font-size:15px;margin:18px 0 8px}
+.item{display:flex;gap:12px;align-items:center;width:100%;text-align:left;padding:8px;margin-bottom:8px;min-height:88px}
+.item img{width:50px;height:72px;object-fit:cover;border-radius:8px;background:var(--line);flex:none}
+.item div{min-width:0}
+.item strong{display:block;overflow-wrap:anywhere}
+.item small{color:var(--dim)}
+.eps{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:8px}
+.eps button{padding:0}
+.eps .seen{color:var(--dim)}
+.wide{width:100%;margin:8px 0}
+#msg{position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));margin:auto;max-width:480px;background:#22304a;border-radius:14px;padding:12px 16px;text-align:center}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><b id="name">KinoWatch</b><span id="status" role="status">Подключение…</span></header>
+
+<section id="now" hidden aria-label="Сейчас играет">
+  <div id="title"></div><div id="sub"></div>
+  <input id="seek" type="range" min="0" max="1" value="0" aria-label="Перемотка">
+  <div class="time"><span id="pos">0:00</span><span id="dur">0:00</span></div>
+  <div class="keys">
+    <button data-cmd="prev" id="prev" aria-label="Предыдущая серия">⏮</button>
+    <button data-cmd="skip" data-pos="-15" aria-label="Назад на 15 секунд">−15</button>
+    <button data-cmd="toggle" id="toggle" class="main" aria-label="Пауза">❚❚</button>
+    <button data-cmd="skip" data-pos="15" aria-label="Вперёд на 15 секунд">+15</button>
+    <button data-cmd="next" id="next" aria-label="Следующая серия">⏭</button>
+  </div>
+  <div class="tracks">
+    <label><span>Озвучка</span><select id="audio"></select></label>
+    <label><span>Субтитры</span><select id="subs"></select></label>
+  </div>
+  <button class="wide" data-cmd="stop">Закрыть плеер</button>
+</section>
+
+<form id="search" role="search">
+  <input id="q" type="search" placeholder="Найти фильм или сериал" aria-label="Поиск" enterkeyhint="search" autocomplete="off">
+  <button>Найти</button>
+</form>
+<main id="list"></main>
+<div id="msg" role="alert" hidden></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const make = (tag, props, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const clock = (s) => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = String(s % 60).padStart(2, "0"); return h ? `${h}:${String(m).padStart(2, "0")}:${x}` : `${m}:${x}`; };
+let player = null, dragging = false, msgTimer = 0, asked = 0;
+
+function say(text) { $("msg").textContent = text; $("msg").hidden = false; clearTimeout(msgTimer); msgTimer = setTimeout(() => { $("msg").hidden = true; }, 3500); }
+async function call(path, body) {
+  const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : undefined);
+  const o = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(o.error || "Телевизор не ответил");
+  return o;
+}
+async function send(cmd) {
+  try { await call("/api/remote/command", cmd); setTimeout(refresh, 400); return true; } catch (e) { say(e instanceof TypeError ? "Нет связи с телевизором" : e.message); return false; }
+}
+function fill(select, tracks, off) {
+  const key = JSON.stringify(tracks);
+  if (select.dataset.key === key || document.activeElement === select) return;
+  select.dataset.key = key;
+  select.replaceChildren(...(off ? [make("option", { value: "", textContent: "Выключены" })] : []),
+    ...tracks.map((t) => make("option", { value: t.id, textContent: t.label, selected: t.selected })));
+  select.disabled = !tracks.length;
+}
+async function refresh() {
+  let st;
+  try { st = await call("/api/remote/state"); } catch { $("status").textContent = "Нет связи"; return; }
+  $("name").textContent = st.name;
+  $("status").textContent = st.connected ? "На связи" : "Откройте KinoWatch на телевизоре";
+  player = st.player; $("now").hidden = !player;
+  if (!player) return;
+  $("title").textContent = player.title; $("sub").textContent = player.subtitle;
+  $("toggle").textContent = player.paused ? "▶" : "❚❚"; $("toggle").ariaLabel = player.paused ? "Смотреть" : "Пауза";
+  $("prev").disabled = !player.hasPrev; $("next").disabled = !player.hasNext;
+  $("dur").textContent = clock(player.duration);
+  if (!dragging) { $("seek").max = Math.max(1, player.duration); $("seek").value = player.position; $("pos").textContent = clock(player.position); }
+  fill($("audio"), player.audios || [], false); fill($("subs"), player.subs || [], true);
+}
+document.addEventListener("click", (e) => { const b = e.target.closest("[data-cmd]"); if (b) send({ type: b.dataset.cmd, position: Number(b.dataset.pos || 0) }); });
+$("seek").addEventListener("input", (e) => { dragging = true; $("pos").textContent = clock(e.target.value); });
+$("seek").addEventListener("change", async (e) => { await send({ type: "seek", position: Number(e.target.value) }); setTimeout(() => { dragging = false; }, 1500); });
+$("audio").addEventListener("change", (e) => { send({ type: "audio", value: e.target.value }); e.target.blur(); });
+$("subs").addEventListener("change", (e) => { send({ type: "sub", value: e.target.value }); e.target.blur(); });
+
+function card(it) {
+  const img = make("img", { alt: "", loading: "lazy" });
+  if (it.poster) img.src = "/api/img?u=" + encodeURIComponent(it.poster);
+  const about = [it.year || "", it.isSerial ? "сериал" : "", it.subtitle || ""].filter(Boolean).join(" · ");
+  return make("button", { className: "item", onclick: () => openItem(it) }, img, make("div", {}, make("strong", { textContent: it.title }), make("small", { textContent: about })));
+}
+async function play(id, season, episode) { if (await send({ type: "open", id: String(id), season, episode })) { say("Включаю на телевизоре"); scrollTo({ top: 0, behavior: "smooth" }); } }
+async function show(title, load) {
+  const mine = ++asked; $("list").replaceChildren(make("h2", { textContent: title }), make("p", { textContent: "Загрузка…" }));
+  try { const nodes = await load(); if (mine === asked) $("list").replaceChildren(make("h2", { textContent: title }), ...(nodes.length ? nodes : [make("p", { textContent: "Ничего не нашлось" })])); }
+  catch (e) { if (mine === asked) $("list").replaceChildren(make("h2", { textContent: title }), make("p", { textContent: e.message }), make("button", { textContent: "Повторить", onclick: () => show(title, load) })); }
+}
+const recent = () => show("Недавнее", async () => {
+  const o = await call("/api/discover/history"); const seen = new Set();
+  return (o.items || []).filter((i) => !seen.has(i.id) && seen.add(i.id)).slice(0, 20).map(card);
+});
+const openItem = (it) => show(it.title, async () => {
+  const back = make("button", { className: "wide", textContent: "← Назад к списку", onclick: () => ($("q").value.trim() ? find() : recent()) });
+  if (!it.isSerial) return [make("button", { className: "wide", textContent: "Включить на ТВ", onclick: () => play(it.id, 0, 0) }), back];
+  const d = await call("/api/discover/item?id=" + encodeURIComponent(it.id));
+  const out = [make("button", { className: "wide", textContent: "Продолжить на ТВ", onclick: () => play(it.id, 0, 0) })];
+  for (const s of d.seasons || []) out.push(make("h2", { textContent: "Сезон " + s.number }), make("div", { className: "eps" },
+    ...(s.episodes || []).map((e) => make("button", { textContent: e.episode, title: e.title || "", className: e.watched ? "seen" : "", ariaLabel: `Сезон ${s.number}, серия ${e.episode}`, onclick: () => play(it.id, s.number, e.episode) }))));
+  return [...out, back];
+});
+const find = () => show("Поиск", async () => ((await call("/api/discover/search?q=" + encodeURIComponent($("q").value.trim()))).items || []).map(card));
+$("search").addEventListener("submit", (e) => { e.preventDefault(); $("q").blur(); $("q").value.trim() ? find() : recent(); });
+
+recent(); refresh(); setInterval(() => { if (!document.hidden) refresh(); }, 1500);
+</script>
+</body>
+</html>

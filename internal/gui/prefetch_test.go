@@ -352,6 +352,13 @@ func TestFollowThroughTheHandlersIgnoresSubtitles(t *testing.T) {
 	waitStatus(t, s.prefetch, func(st prefetchStatus) bool { return st.Complete })
 	held := s.prefetch.status().Bytes
 	links(subs[1])
+	// A preview frame reads another list, marked passive all the way down.
+	for _, l := range links("/api/hls?p=1&" + strings.TrimPrefix(s.proxiedHLSURL("https://cdn.example.com/low/index.m3u8"), "/api/hls?")) {
+		if !strings.Contains(l, "p=1") {
+			t.Fatalf("child link lost the passive mark: %s", l)
+		}
+		links(l)
+	}
 	s.prefetch.mu.Lock()
 	followed := strings.Join(s.prefetch.lists, ",")
 	s.prefetch.mu.Unlock()

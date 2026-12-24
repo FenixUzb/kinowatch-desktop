@@ -155,8 +155,12 @@ func (s *Server) syncLANListener(enable bool) {
 	if tcpAddr != nil {
 		s.lanPort = tcpAddr.Port
 	}
+	handler := s.Handler()
+	if s.remoteOnly {
+		handler = onlyRemote(handler)
+	}
 	srv := &http.Server{
-		Handler:           requireLANKey(lanKey(), s.Handler()),
+		Handler:           requireLANKey(lanKey(), handler),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	s.lanSrv = srv
@@ -192,6 +196,11 @@ var lanKey = sync.OnceValue(func() string {
 func requireLANKey(key string, next http.Handler) http.Handler {
 	matches := func(v string) bool { return subtle.ConstantTimeCompare([]byte(v), []byte(key)) == 1 }
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Finding a device and trading its code for the key come before the key.
+		if r.URL.Path == "/api/remote/hello" || r.URL.Path == "/api/remote/pair" {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if c, err := r.Cookie(lanCookie); err == nil && matches(c.Value) {
 			next.ServeHTTP(w, r)
 			return
