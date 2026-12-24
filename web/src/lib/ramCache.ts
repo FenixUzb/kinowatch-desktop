@@ -152,9 +152,15 @@ export function prefetchStream(id: string, season?: number, episode?: number) {
   void p.catch(() => {});
 }
 
-export function invalidateStreamCache(id?: string) {
+// With a season or episode given, only that stream is dropped: the next
+// episode's prefetched one stays.
+export function invalidateStreamCache(id?: string, season?: number, episode?: number) {
   if (!id) {
     streamCache.clear();
+    return;
+  }
+  if (season != null || episode != null) {
+    streamCache.delete(streamKey(id, season, episode));
     return;
   }
   const prefix = `${id}:`;

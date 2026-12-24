@@ -569,7 +569,7 @@ func (c *Client) doPost(ctx context.Context, path string, form url.Values, out a
 		return c.doPost(ctx, path, form, out, true)
 	}
 	if status >= 400 {
-		return fmt.Errorf("kino.watch API %s: HTTP %d: %s", path, status, snippet(body))
+		return &StatusError{Status: status, msg: fmt.Sprintf("kino.watch API %s: HTTP %d: %s", path, status, snippet(body))}
 	}
 	if out != nil {
 		if err := json.Unmarshal(body, out); err != nil {

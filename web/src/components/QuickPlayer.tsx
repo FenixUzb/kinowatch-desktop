@@ -59,7 +59,8 @@ export function QuickPlayer({
   }
   return (
     <Player
-      key={current ? `${current.season}-${current.episode}` : "movie"}
+      // Not keyed by episode: a remount would drop fullscreen.
+      key={item.id}
       id={item.id}
       season={current?.season}
       episode={current?.episode}

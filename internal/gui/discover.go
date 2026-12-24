@@ -848,7 +848,7 @@ func (s *Server) handleDiscoverStream(w http.ResponseWriter, r *http.Request) {
 	}
 	pl, err := kinopubapi.BuildPagePlaylist(item)
 	if err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
+		writeErr(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
 	season := queryInt(r, "season", 0)
@@ -902,6 +902,12 @@ func (s *Server) handleDiscoverStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resumeTime, duration := watchProgress(item, season, episode)
+	if s.unsent != nil {
+		if m, ok := s.unsent.get(id, season, episode); ok && m.Time > resumeTime && m.Time > 10 &&
+			(duration <= 0 || m.Time < duration-60) {
+			resumeTime = m.Time
+		}
+	}
 	mediaID := 0
 	if len(item.Seasons) > 0 {
 		for _, sea := range item.Seasons {
@@ -935,7 +941,7 @@ func (s *Server) handleDiscoverStream(w http.ResponseWriter, r *http.Request) {
 // for the targeted video/episode. It returns 0 for the resume position when
 // there's nothing worth resuming: unseen, fully watched, only a few seconds in,
 // or already within the last minute.
-func watchProgress(item kinopubapi.Item, season, episode int) (int, int) {
+func findWatching(item kinopubapi.Item, season, episode int) (kinopubapi.Watching, float64) {
 	var w kinopubapi.Watching
 	var dur float64
 	switch {
@@ -963,6 +969,18 @@ func watchProgress(item kinopubapi.Item, season, episode int) (int, int) {
 		}
 		w, dur = v.Watching, v.Duration
 	}
+	return w, dur
+}
+
+// rawWatching is what the account has for this episode: seconds, and whether it
+// was watched to the end.
+func rawWatching(item kinopubapi.Item, season, episode int) (int, bool) {
+	w, _ := findWatching(item, season, episode)
+	return int(w.Time), w.Status == 1
+}
+
+func watchProgress(item kinopubapi.Item, season, episode int) (int, int) {
+	w, dur := findWatching(item, season, episode)
 	t, d := int(w.Time), int(dur)
 	switch {
 	case w.Status == 1: // fully watched
@@ -998,14 +1016,24 @@ func (s *Server) handleDiscoverMarkTime(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusBadRequest, "id is required")
 		return
 	}
+	mark := unsentMark{ID: body.ID, Season: body.Season, Episode: body.Episode, Time: body.Time}
 	// video number = episode for serials, 1 for movies (MarkTime clamps ≤0 to 1).
-	if err := client.MarkTime(r.Context(), body.ID, body.Episode, body.Season, body.Time); err != nil {
+	// Not tied to the request: the last mark of a closing window must still go.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Second)
+	defer cancel()
+	if err := client.MarkTime(ctx, body.ID, body.Episode, body.Season, body.Time); err != nil {
+		if s.unsent != nil && transientError(err) {
+			s.unsent.put(mark)
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "queued": true})
+			return
+		}
 		s.kpFail(w, err)
 		return
 	}
-	s.apiCache.invalidatePrefix("history:")
-	s.apiCache.invalidatePrefix("watching:")
-	s.apiCache.invalidatePrefix("item:" + body.ID)
+	if s.unsent != nil {
+		s.unsent.forget(mark.key(), nil)
+	}
+	s.forgetProgressCaches(body.ID)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 

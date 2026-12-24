@@ -4,10 +4,10 @@ import type { LibraryEpisode, LibrarySeries } from "../api";
 import { I18nProvider } from "../i18n";
 import { LibraryPage } from "./Library";
 
-const mocks = vi.hoisted(() => ({ library: vi.fn(), openPath: vi.fn(), remove: vi.fn(), toast: vi.fn() }));
+const mocks = vi.hoisted(() => ({ library: vi.fn(), openPath: vi.fn(), remove: vi.fn(), toast: vi.fn(), item: vi.fn() }));
 vi.mock("../api", async (original) => ({
   ...(await original<typeof import("../api")>()),
-  api: { library: mocks.library, openPath: mocks.openPath, deleteLibraryEpisode: mocks.remove },
+  api: { library: mocks.library, openPath: mocks.openPath, deleteLibraryEpisode: mocks.remove, discoverItem: mocks.item },
 }));
 vi.mock("../store", () => ({ useApp: () => ({ jobs: [], kpauth: { loggedIn: false }, toast: mocks.toast }) }));
 
@@ -36,6 +36,7 @@ beforeEach(() => {
   mocks.library.mockResolvedValue({ dirs: ["/downloads"], series: [fixture()] });
   mocks.openPath.mockReset().mockResolvedValue({ ok: true });
   mocks.remove.mockReset().mockResolvedValue({ ok: true });
+  mocks.item.mockReset().mockResolvedValue({ seasons: [] });
 });
 
 async function openEpisodes() {
@@ -88,4 +89,17 @@ it("keeps deletion scoped to the logical episode, with an explicit all-versions 
   expect(remove).toHaveAttribute("title", "Delete all versions of this episode");
   await act(async () => { fireEvent.click(remove); });
   expect(mocks.remove).toHaveBeenCalledExactlyOnceWith("/downloads", "S1E8");
+});
+
+it("marks what the account has watched or started, only once the list is opened", async () => {
+  mocks.item.mockResolvedValue({ seasons: [{ number: 1, episodes: [
+    { season: 1, episode: 1, watched: true },
+    { season: 1, episode: 8, watched: false, watchedTime: 300 },
+  ] }] });
+  await openEpisodes();
+  await act(async () => {});
+  expect(mocks.item).toHaveBeenCalledWith("77890");
+  const marked = screen.getByRole("article", { name: "S1E8 · Что на ужин?" });
+  expect(within(marked).getByText("Начато")).toBeInTheDocument();
+  expect(screen.getByText("Просмотрено")).toBeInTheDocument();
 });

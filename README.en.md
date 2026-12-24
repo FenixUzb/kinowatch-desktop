@@ -13,6 +13,8 @@ You need a kino.watch account with an active subscription. This is a hobby proje
 - **Home and catalog.** Shelves by section, search, filters, bookmarks, history. A series from "Continue watching" opens at the episode you stopped at.
 - **Player.** Choice of voiceover, subtitles and quality, playback speed, intro skipping, volume leveling, a backup video server.
 - **Downloads.** Whole films and series with the voiceovers and subtitles you pick. Each episode can be paused or retried, and the queue survives a restart.
+- **Finish without internet.** The player downloads the episode ahead: into memory on a computer, onto storage on a TV, where watched parts are deleted as you go.
+- **Stop after N episodes**, and watched marks in the library.
 - **Memory buffer.** An episode is assembled in RAM and written to disk once. You set the limit; anything above it goes to disk.
 - **Library.** Everything you downloaded on one page. Deleting removes only files the app itself downloaded.
 - **Followed series.** New episodes are queued automatically, with a Windows notification when they are ready.

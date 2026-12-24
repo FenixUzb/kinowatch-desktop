@@ -416,13 +416,21 @@ func (c *Client) doGet(ctx context.Context, path string, q url.Values, out any, 
 		return c.doGet(ctx, path, q, out, once, true)
 	}
 	if status >= 400 {
-		return fmt.Errorf("kino.watch API %s: HTTP %d: %s", path, status, snippet(body))
+		return &StatusError{Status: status, msg: fmt.Sprintf("kino.watch API %s: HTTP %d: %s", path, status, snippet(body))}
 	}
 	if err := json.Unmarshal(body, out); err != nil {
 		return fmt.Errorf("kino.watch API %s: decode: %w", path, err)
 	}
 	return nil
 }
+
+// StatusError is an HTTP error answer of the API, as opposed to no answer at all.
+type StatusError struct {
+	Status int
+	msg    string
+}
+
+func (e *StatusError) Error() string { return e.msg }
 
 // fetch performs one bounded request and returns the status and body.
 // apiRequestTimeout applies to this attempt alone; a caller that already set a

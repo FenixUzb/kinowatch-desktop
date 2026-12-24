@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -259,5 +260,44 @@ func TestPrefetchThroughTheHandlers(t *testing.T) {
 	}
 	if res := get(listLink); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "/api/hls?") {
 		t.Fatalf("playlist offline: HTTP %d", res.Code)
+	}
+}
+
+func TestPrefetchFollowsThePlayerAndDeletesWhatWasWatched(t *testing.T) {
+	p, cdn := newTestPrefetcher(0) // the server's own budget is off, as on a TV
+	audio := "https://cdn.example.com/a/index.m3u8"
+	p.remember("https://cdn.example.com/master.m3u8", "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,URI=\"a/index.m3u8\"\n")
+	p.remember(prefetchList, vod(20))
+	p.remember(audio, vod(20))
+	dir := t.TempDir() + "/cache"
+	p.startFollow(1<<20, dir)
+	defer p.stop()
+
+	get := func(u string) {
+		t.Helper()
+		if data, _, ok := p.get(context.Background(), u, ""); !ok || len(data) != 100 {
+			t.Fatalf("%s not served", u)
+		}
+	}
+	get(segURL("sega.ts"))
+	get("https://cdn.example.com/a/sega.ts")
+	// Both playlists are read to the end, into files.
+	st := waitStatus(t, p, func(st prefetchStatus) bool { return st.Complete })
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 42 || st.Bytes != 4200 {
+		t.Fatalf("files = %d, status = %+v (%v)", len(files), st, err)
+	}
+	// Two minutes in, what was watched is gone from the disk; a pause changes nothing.
+	get(segURL("segm.ts"))
+	p.startFollow(1<<20, dir)
+	files, _ = os.ReadDir(dir)
+	if len(files) != 36 {
+		t.Fatalf("files after watching = %d, want 36", len(files))
+	}
+	cdn.down.Store(true)
+	get(segURL("segt.ts"))
+	p.stop()
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("cache directory left behind: %v", err)
 	}
 }
