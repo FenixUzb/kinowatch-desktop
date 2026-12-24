@@ -1,4 +1,5 @@
-// Sharper picture on the graphics card: every frame is scaled to the size on
+// Sharper picture on the graphics card ("anime" is done by anime4k.ts where the
+// system has WebGPU, and here where it has not): every frame is scaled to the size on
 // screen with a bicubic filter and then sharpened by local contrast, more where
 // the picture is flat and less where an edge would ring.
 
@@ -71,7 +72,7 @@ export function outputSize(vw: number, vh: number, boxW: number, boxH: number, d
   return { w: Math.round(vw * scale), h: Math.round(vh * scale) };
 }
 
-type FrameVideo = HTMLVideoElement & {
+export type FrameVideo = HTMLVideoElement & {
   requestVideoFrameCallback?: (cb: (now: number, meta: { presentedFrames: number }) => void) => number;
   cancelVideoFrameCallback?: (id: number) => void;
 };

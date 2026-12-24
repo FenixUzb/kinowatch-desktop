@@ -18,7 +18,7 @@ You need a kino.watch account with an active subscription. This is a hobby proje
 - **What to watch?** Two questions, about time and mood, and three titles in reply.
 - **Phone remote.** Search from the phone, play on the TV, pause, seek and switch audio. What you started on the computer goes on on the TV. Switch it on in the TV settings; it works on the home network while the TV app is open.
 - **Watch together.** Pause, seeking and episode changes are repeated on a second screen on the same home network.
-- **Sharper picture.** "Clarity" and "Anime" modes for older shows, computed on the graphics card.
+- **Sharper picture.** "Clarity" brings out detail, "Anime" redraws lines with the Anime4K neural network. Most visible on video up to 720p; computed on the graphics card.
 - **Android apps.** Separate versions for a TV and for a phone; the phone one works in portrait and landscape. Both are on the releases page.
 - **"Continue watching" on the Android TV home screen.** An episode starts with one press, if the launcher supports that row.
 - **Stop after N episodes**, and watched marks in the library.
@@ -92,7 +92,7 @@ npm test --prefix web    # interface tests
 
 ## Origin
 
-This is a fork of [ZioSHik/kinopub-gui](https://github.com/ZioSHik/kinopub-gui), which grew out of [niazlv/kinopub-downloader](https://github.com/niazlv/kinopub-downloader). Thanks to the authors of both. Digits in the interface use Roboto (Google); icons come from [Lucide](https://lucide.dev).
+This is a fork of [ZioSHik/kinopub-gui](https://github.com/ZioSHik/kinopub-gui), which grew out of [niazlv/kinopub-downloader](https://github.com/niazlv/kinopub-downloader). Thanks to the authors of both. Digits in the interface use Roboto (Google); icons come from [Lucide](https://lucide.dev), and the anime upscaler is [Anime4K-WebGPU](https://github.com/Anime4KWebBoost/Anime4K-WebGPU) (MIT).
 
 ## License
 

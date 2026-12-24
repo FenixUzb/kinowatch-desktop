@@ -42,6 +42,7 @@ import { api, imgURL, isNavigationAbort, type PrefetchStatus, SkipSegment, type 
 import { skipIntroMode } from "../lib/skip";
 import { wantsPrefetch } from "../lib/prefetch";
 import { previewLevelUrl, SeekFrames } from "../lib/seekFrames";
+import { Anime4K } from "../lib/anime4k";
 import { Enhancer, ENHANCE_LABELS, type EnhanceMode } from "../lib/enhance";
 import { useRoomPlayer } from "../lib/useRoomPlayer";
 import { room } from "../lib/room";
@@ -1901,12 +1902,27 @@ export function Player({
       setEnhance("off"); // not saved: another time it may keep up
       showActionOsd(reason);
     };
-    try {
-      const enhancer = new Enhancer(video, canvas, enhance, fail);
-      return () => enhancer.destroy();
-    } catch (e: any) {
-      fail(e?.message || "Видеокарта не поддерживает улучшение");
-    }
+    let gone = false;
+    let running: { destroy(): void } | null = null;
+    const simple = () => {
+      if (gone) return;
+      try {
+        running = new Enhancer(video, canvas, enhance, fail);
+      } catch (e: any) {
+        fail(e?.message || "Видеокарта не поддерживает улучшение");
+      }
+    };
+    if (enhance === "anime") {
+      Anime4K.start(video, canvas, fail, () => gone).then((a) => {
+        if (gone) a?.destroy();
+        else if (a) running = a;
+        else simple();
+      }, simple);
+    } else simple();
+    return () => {
+      gone = true;
+      running?.destroy();
+    };
   }, [enhance, showActionOsd]);
 
   const cycleEnhance = () => {
@@ -4214,7 +4230,7 @@ export function Player({
                             <Sparkles className="h-4 w-4 shrink-0 text-[#7FBCFF]" />
                             <span className="min-w-0">
                               <span className="block truncate">Улучшение картинки</span>
-                              <span className="block truncate text-[10.5px] text-white/50">Для старых сериалов и аниме, на видеокарте</span>
+                              <span className="block truncate text-[10.5px] text-white/50">«Аниме» дорисовывает нейросеть Anime4K, на видеокарте</span>
                             </span>
                           </span>
                           <span className="shrink-0 text-[11px] font-semibold text-[#7FBCFF]">{ENHANCE_LABELS[enhance]}</span>
