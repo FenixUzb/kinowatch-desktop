@@ -175,3 +175,15 @@ func TestRoomOfAnotherDevice(t *testing.T) {
 		t.Fatalf("an unknown host: HTTP %d", code)
 	}
 }
+
+func TestRoomAfterARestartIsNewerThanBefore(t *testing.T) {
+	old := newRoom()
+	for range 30 {
+		old.set("aaaa", "ПК", roomState{ID: "42"})
+	}
+	time.Sleep(50 * time.Millisecond)
+	fresh := newRoom().wait(context.Background(), "aaaa", "ПК", old.st.Rev, 0)
+	if fresh.Rev <= old.st.Rev || fresh.OpenRev <= old.st.OpenRev {
+		t.Fatalf("the restarted room looks old: %d after %d", fresh.Rev, old.st.Rev)
+	}
+}
