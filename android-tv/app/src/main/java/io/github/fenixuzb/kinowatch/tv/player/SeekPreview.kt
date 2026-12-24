@@ -3,16 +3,19 @@ package io.github.fenixuzb.kinowatch.tv.player
 import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import android.view.TextureView
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -47,8 +50,9 @@ class SeekPreview(
     private var source = ""
     private var view: TextureView? = null
     private var wantedMs = -1L
-    private var broken =
-        (context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).isLowRamDevice
+    private var broken by mutableStateOf(
+        (context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).isLowRamDevice,
+    )
 
     val available get() = !broken
 
@@ -72,7 +76,10 @@ class SeekPreview(
             .minByOrNull { if (it.format.height > 0) it.format.height else it.format.bitrate }
         source = lowest?.url?.toString() ?: return null
         val software = MediaCodecSelector { mime, secure, tunneling ->
-            MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling).sortedByDescending { it.softwareOnly }
+            MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling).filter {
+                // Android's own decoders run on the processor even where the flag is missing.
+                it.softwareOnly || it.name.startsWith("OMX.google.") || it.name.startsWith("c2.android.")
+            }
         }
         val p = ExoPlayer.Builder(context, DefaultRenderersFactory(context).setMediaCodecSelector(software))
             .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(http)))
@@ -90,6 +97,11 @@ class SeekPreview(
                 if (size.width > 0 && size.height > 0) aspect = size.width * size.pixelWidthHeightRatio / size.height
             }
 
+            override fun onTracksChanged(tracks: Tracks) {
+                // No software decoder for this video: better no window than an empty one.
+                if (!tracks.isEmpty && !tracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) giveUp("no software decoder")
+            }
+
             override fun onPlaybackStateChanged(state: Int) {
                 if (state != Player.STATE_READY || wantedMs < 0) return
                 val next = wantedMs
@@ -97,10 +109,7 @@ class SeekPreview(
                 p.seekTo(next)
             }
 
-            override fun onPlayerError(error: PlaybackException) {
-                broken = true
-                release()
-            }
+            override fun onPlayerError(error: PlaybackException) = giveUp("${error.errorCodeName}: ${error.cause}")
         })
         view?.let(p::setVideoTextureView)
         p.setMediaItem(
@@ -110,6 +119,12 @@ class SeekPreview(
         p.prepare()
         player = p
         return p
+    }
+
+    private fun giveUp(why: String) {
+        Log.w("SeekPreview", "off: $why")
+        broken = true
+        release()
     }
 
     fun release() {

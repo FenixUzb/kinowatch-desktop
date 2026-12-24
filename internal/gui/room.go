@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -49,7 +50,16 @@ type room struct {
 	wake    chan struct{}
 }
 
-func newRoom() *room { return &room{members: map[string]roomMember{}, wake: make(chan struct{})} }
+// newRoom counts from the clock: after a restart the numbers must be higher than
+// those the other devices remember, or they would take the new room for old news.
+func newRoom() *room {
+	start := time.Now().UnixMilli()
+	return &room{
+		st:      roomState{Rev: start, OpenRev: start},
+		members: map[string]roomMember{},
+		wake:    make(chan struct{}),
+	}
+}
 
 type roomView struct {
 	roomState
@@ -180,6 +190,10 @@ func (s *Server) handleRoom(w http.ResponseWriter, r *http.Request) {
 		s.room.leave(member)
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	default:
-		writeJSON(w, http.StatusOK, s.room.wait(r.Context(), member, name, int64(queryInt(r, "since", -1)), waitParam(r)))
+		since, err := strconv.ParseInt(q.Get("since"), 10, 64) // not an int: that is 32 bits on many TVs
+		if err != nil {
+			since = -1
+		}
+		writeJSON(w, http.StatusOK, s.room.wait(r.Context(), member, name, since, waitParam(r)))
 	}
 }
