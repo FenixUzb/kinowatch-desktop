@@ -237,6 +237,18 @@ export interface StreamInfo {
   subtitles?: StreamSubtitle[];
 }
 
+export interface PickedItem extends DiscoverItem {
+  durationMin?: number;
+}
+
+export interface DeviceView {
+  addr: string;
+  name: string;
+  tv: boolean;
+  paired: boolean;
+  online: boolean;
+}
+
 export interface PrefetchStatus {
   active: boolean;
   aheadSec: number;
@@ -915,6 +927,17 @@ export const api = {
     req<DiscoverDetail>("GET", `/api/discover/item?id=${encodeURIComponent(id)}`),
   discoverSimilar: (id: string) =>
     req<{ items: DiscoverItem[] }>("GET", `/api/discover/similar?id=${encodeURIComponent(id)}`),
+
+  pick: (time: string, mood: string, skip: string[]) =>
+    req<{ items: PickedItem[] }>("GET", `/api/discover/pick?${new URLSearchParams({ time, mood, skip: skip.join(",") })}`),
+
+  // Other KinoWatch devices at home.
+  devices: (scan = false) => req<{ items: DeviceView[] }>("GET", `/api/devices${scan ? "?scan=1" : ""}`),
+  pairDevice: (addr: string, code: string) => req<DeviceView>("POST", "/api/devices/pair", { addr, code }),
+  forgetDevice: (addr: string) => req<{ ok: boolean }>("DELETE", `/api/devices?addr=${encodeURIComponent(addr)}`),
+  openOnDevice: (addr: string, id: string, season: number, episode: number, position: number) =>
+    req<{ ok: boolean }>("POST", "/api/devices/open", { addr, id, season, episode, position }),
+  pairCode: () => req<{ code: string; seconds: number }>("POST", "/api/remote/code"),
 
   // Read-ahead of the playing episode into the server's RAM.
   prefetch: (playlists: string[], position: number) =>
