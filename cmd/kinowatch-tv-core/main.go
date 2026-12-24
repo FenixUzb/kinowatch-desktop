@@ -1,5 +1,6 @@
 // Command kinowatch-tv-core is the engine inside the Android TV app: the same
-// server as the desktop program, on loopback only and without the web page.
+// server as the desktop program, without the web page. The network sees only the
+// phone remote, and only when it is switched on in the app.
 package main
 
 import (
@@ -34,6 +35,7 @@ func main() {
 	}
 
 	srv := gui.NewServer(version, fstest.MapFS{})
+	srv.RestrictLAN()
 	httpSrv := &http.Server{
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 15 * time.Second,
