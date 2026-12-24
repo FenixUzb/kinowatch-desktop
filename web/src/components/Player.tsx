@@ -37,6 +37,7 @@ import {
   PlayerIconZoom,
 } from "./PlayerIcons";
 import { api, imgURL, isNavigationAbort, type SkipSegment, type StreamSubtitle } from "../api";
+import { skipIntroMode } from "../lib/skip";
 import { consumeOrFetchStream, invalidateFeedCache, invalidateStreamCache, prefetchStream } from "../lib/ramCache";
 import { readPrefs, usePrefs, type LevelerMode, type StatsMode } from "../lib/prefs";
 import { useI18n } from "../i18n";
@@ -559,6 +560,7 @@ export function Player({
   const [isPip, setIsPip] = useState(false);
   const [chrome, setChrome] = useState(true); // controls visible
   const [introSkipped, setIntroSkipped] = useState(false);
+  const [skipLookupDone, setSkipLookupDone] = useState(false);
   const [nextCanceled, setNextCanceled] = useState(false);
   const nextCanceledRef = useRef(false);
   nextCanceledRef.current = nextCanceled;
@@ -1496,10 +1498,17 @@ export function Player({
       }
       return;
     }
+    // The database knows where the intro is and it is not playing now: a blind
+    // jump would cut real content.
+    const known = skipSegs.find((s) => s.kind === "intro");
+    if (known) {
+      showActionOsd(`${tRef.current("Intro")}: ${fmtTime(known.start)}–${fmtTime(known.end)}`);
+      return;
+    }
     const sec = introSecRef.current;
     setIntroSkipped(true);
     skip(sec, `+${sec}с · ${tRef.current("Intro")}`);
-  }, [activeDbSkipSeg, skip, showActionOsd, showChrome]);
+  }, [activeDbSkipSeg, skipSegs, skip, showActionOsd, showChrome]);
 
   // ---- keyboard shortcuts (layout-independent via e.code) -------------------
   useEffect(() => {
@@ -1819,6 +1828,7 @@ export function Player({
     setCdnRetrying(false);
     setSkipSegs([]);
     setSkipSources([]);
+    setSkipLookupDone(false);
     setSkipNoteVisible(false);
     autoSkippedRef.current = new Set();
     const savedPrefs = readTitlePrefs(id);
@@ -2145,8 +2155,11 @@ export function Player({
                 }
                 setSkipSegs(found);
                 setSkipSources(Object.keys(res.sources || {}));
+                setSkipLookupDone(true);
               })
-              .catch(() => {});
+              .catch(() => alive && setSkipLookupDone(true));
+          } else {
+            setSkipLookupDone(true);
           }
         })
         .catch(
@@ -2484,13 +2497,16 @@ export function Player({
     !nextCanceled &&
     ((duration > 120 && current > 30 && remainingSec <= 20) || !!activeDbOutroSeg);
 
-  // Floating Skip Intro pill: exact 4-DB match OR fallback opening window (+85s) for serials.
-  const showFloatingSkipIntro =
-    !error &&
-    !askResume &&
-    !showNextOverlay &&
-    (!!activeDbSkipSeg ||
-      (hasList && !introSkipped && duration > 300 && current >= 0 && current <= 360));
+  // Floating Skip Intro pill, see lib/skip.ts.
+  const skipMode = skipIntroMode({
+    current,
+    duration,
+    isSeries: hasList,
+    lookupDone: skipLookupDone,
+    intro: skipSegs.find((s) => s.kind === "intro") || null,
+    skippedByGuess: introSkipped,
+  });
+  const showFloatingSkipIntro = !error && !askResume && !showNextOverlay && skipMode !== null;
 
   // Smart 21:9 Ultrawide + standard aspect math:
   // - Native 21:9 (e.g. 3840x1600 = 2.40:1) fills 3440x1440 naturally in contain/cover without over-zooming.
@@ -2767,12 +2783,12 @@ export function Player({
             type="button"
             data-testid="skip-intro-floating"
             onClick={skipIntro}
-            className={`absolute right-7 z-20 inline-flex h-[44px] items-center gap-2.5 rounded-full pl-[18px] pr-[22px] text-[15px] font-bold transition-all sm:right-14 ${
-              chrome || openMenu ? "kw-p-skip-dim bottom-40" : "kw-p-skip-lit bottom-10"
+            className={`absolute bottom-40 right-7 z-20 inline-flex h-[44px] items-center gap-2.5 rounded-full pl-[18px] pr-[22px] text-[15px] font-bold transition-colors sm:right-14 ${
+              chrome || openMenu ? "kw-p-skip-dim" : "kw-p-skip-lit"
             }`}
           >
             <PlayerIconSkipKey className="h-[18px] w-[18px]" />
-            <span>{activeDbSkipSeg ? "Пропустить заставку" : t("Skip intro (+{n}s)", { n: introSec })}</span>
+            <span>{skipMode === "database" ? t("Skip intro") : t("Skip intro (+{n}s)", { n: introSec })}</span>
           </button>
         )}
 
@@ -2865,9 +2881,7 @@ export function Player({
         {showNextOverlay && nextEp && (
           <div
             data-testid="next-episode-overlay"
-            className={`kw-p-popover absolute right-7 z-20 w-80 rounded-2xl p-4 text-left text-white transition-all sm:right-14 ${
-              chrome ? "bottom-40" : "bottom-8"
-            }`}
+            className="kw-p-popover absolute bottom-40 right-7 z-20 w-80 rounded-2xl p-4 text-left text-white sm:right-14"
           >
             <div className="flex items-center justify-between gap-2 text-[11px] text-white/70">
               <span>{t("Next episode in {n}s", { n: Math.max(1, Math.ceil(remainingSec)) })}</span>
@@ -3105,8 +3119,8 @@ export function Player({
 
         {/* ── BOTTOM CINEMA BAR (exo_playback_control_view.xml + kw_player_bottom) ── */}
         <div
-          className={`kw-p-bot-grad absolute inset-x-0 bottom-0 z-20 flex flex-col px-7 pb-6 pt-16 transition-opacity duration-200 sm:px-14 ${
-            chrome || openMenu ? "opacity-100" : "pointer-events-none opacity-0"
+          className={`kw-p-bot-grad pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col px-7 pb-6 pt-16 transition-opacity duration-200 sm:px-14 ${
+            chrome || openMenu ? "opacity-100 [&>*]:pointer-events-auto" : "opacity-0"
           }`}
         >
           {/* 1. Ultra-clean white cinema timeline (DefaultTimeBar) */}

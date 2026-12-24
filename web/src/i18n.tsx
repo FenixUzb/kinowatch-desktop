@@ -657,6 +657,7 @@ const RU: Record<string, string> = {
   // Player enhancements (intro skip, subtitles, speed, PiP, next episode, shortcuts, local file)
   Intro: "Опенинг",
   "Skip intro (+85s)": "Пропустить опенинг (+85с)",
+  "Skip intro": "Пропустить заставку",
   "Playback speed": "Скорость воспроизведения",
   "No subtitles": "Субтитров нет",
   Off: "Выкл",

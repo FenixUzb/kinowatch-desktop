@@ -555,7 +555,7 @@ class PlayerActivity : ComponentActivity() {
                         statsLine1 = line1,
                         statsLine2 = line2,
                         videoChip = vChip,
-                        showSkipIntro = inIntro && !autoSkippedIntro,
+                        showSkipIntro = inIntro,
                         showNextCard = showNext,
                     )
                 }
