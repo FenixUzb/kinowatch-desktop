@@ -10,11 +10,27 @@ android {
     }
 
     defaultConfig {
-        applicationId = "io.github.fenixuzb.kinowatch.tv"
         minSdk = 24
         targetSdk = 37
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.3.0"
+    }
+
+    // One code base, two apps: Android TV with a remote, phones and tablets with touch.
+    flavorDimensions += "device"
+    productFlavors {
+        create("tv") {
+            dimension = "device"
+            applicationId = "io.github.fenixuzb.kinowatch.tv"
+            buildConfigField("boolean", "PHONE", "false")
+            manifestPlaceholders["orientation"] = "sensorLandscape"
+        }
+        create("phone") {
+            dimension = "device"
+            applicationId = "io.github.fenixuzb.kinowatch.phone"
+            buildConfigField("boolean", "PHONE", "true")
+            manifestPlaceholders["orientation"] = "fullUser"
+        }
     }
 
     buildTypes {

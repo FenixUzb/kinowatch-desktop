@@ -2,6 +2,8 @@ package io.github.fenixuzb.kinowatch.tv.player
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Build
@@ -13,8 +15,11 @@ import android.view.TextureView
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -54,6 +59,8 @@ import io.github.fenixuzb.kinowatch.tv.data.DiscoverEpisode
 import io.github.fenixuzb.kinowatch.tv.data.episodeToContinue
 import io.github.fenixuzb.kinowatch.tv.data.SkipSegment
 import io.github.fenixuzb.kinowatch.tv.data.StreamInfo
+import io.github.fenixuzb.kinowatch.tv.ui.APP_NAME
+import io.github.fenixuzb.kinowatch.tv.ui.PHONE
 import io.github.fenixuzb.kinowatch.tv.ui.theme.KinoWatchTvTheme
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -184,10 +191,19 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
     override fun onStart() {
         super.onStart()
         app.remote.attach(this)
+        app.goCore.startAsync() // the helper may have been ended in the background
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (PHONE) {
+            enableEdgeToEdge()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+        }
         enterImmersiveMode()
 
         readIntent(intent)
@@ -208,7 +224,10 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
                 }
 
                 // Keep PlayerView resizeMode and SubtitleView bottom lift synced with PlayerChrome!
-                LaunchedEffect(state.zoomMode, visible, state.subSize) {
+                val portrait = isPortrait()
+                // New systems no longer send Back as a key, only here.
+                BackHandler { goBack() }
+                LaunchedEffect(state.zoomMode, visible, state.subSize, portrait) {
                     applyPlayerViewStyle(state.zoomMode, visible || menu != PlayerMenu.NONE, state.subSize)
                 }
 
@@ -276,6 +295,15 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
                             if (targetMs > 0) exoPlayer.seekTo(targetMs)
                             exoPlayer.playWhenReady = true
                             showChromeAutoHide()
+                        },
+                        touch = remember {
+                            TouchActions(
+                                onTap = { if (chromeVisible.value) chromeVisible.value = false else showChromeAutoHide() },
+                                onJump = { seekRelative(it * 10_000L) },
+                                onScrubTo = ::scrubTo,
+                                onScrubEnd = ::endScrub,
+                                onRotate = ::rotate,
+                            )
                         },
                         scrubPicture = if (!previewOn()) null else {
                             {
@@ -490,7 +518,7 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 val fps = exoPlayer.videoFormat?.frameRate ?: 0f
                 if (fps > 10f) {
-                    afr.applyForFps(fps, app.prefs.settings.value.afrEnabled)
+                    afr.applyForFps(fps, !PHONE && app.prefs.settings.value.afrEnabled)
                 }
             }
 
@@ -575,7 +603,7 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
 
         hudState.update {
             it.copy(
-                title = mainTitle.ifBlank { "KinoWatch TV" },
+                title = mainTitle.ifBlank { APP_NAME },
                 kicker = kicker,
                 subtitle = subtitle,
                 currentSeason = curSeason,
@@ -1095,6 +1123,25 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
         }
     }
 
+    // A finger on the bar: the video moves once, when it is lifted.
+    private fun scrubTo(ms: Long) {
+        if (playing == null) return
+        scrubJob?.cancel()
+        hideJob?.cancel()
+        previewJob?.cancel()
+        if (hudState.value.scrubMs == null) hudState.update { it.copy(scrubFrame = false) }
+        scrubOpenedBar = false
+        hudState.update { it.copy(scrubMs = ms) }
+        if (previewOn()) preview.show(exoPlayer, ms)
+    }
+
+    private fun rotate() {
+        val wide = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        requestedOrientation =
+            if (wide) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        showChromeAutoHide()
+    }
+
     private fun dropScrub() {
         scrubJob?.cancel()
         hudState.update { it.copy(scrubMs = null) }
@@ -1220,7 +1267,7 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
         val (season, episode) = playing ?: return
         val prefs = app.prefs.settings.value
         val s = hudState.value
-        if (directUrl.isNotBlank() || prefs.incognito || !prefs.launcherRow || s.askResumeSec > 0) return
+        if (directUrl.isNotBlank() || prefs.incognito || PHONE || !prefs.launcherRow || s.askResumeSec > 0) return
         val position = exoPlayer.currentPosition
         val duration = exoPlayer.duration
         val entry = WatchNextEntry(
@@ -1265,12 +1312,15 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
         pv.subtitleView?.apply {
             setBottomPaddingFraction(0.05f)
             // VTT cues carry their own line, which the padding does not move.
-            translationY = if (barShown) -0.3f * pv.height else 0f
-            val sp = when (subSize) {
+            // Upright, the bar is far below the picture.
+            val portrait = PHONE && resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+            translationY = if (barShown && !portrait) -0.3f * pv.height else 0f
+            val tv = when (subSize) {
                 "sm" -> 18f
                 "lg" -> 30f
                 else -> 24f
             }
+            val sp = if (portrait) tv * 0.6f else if (PHONE) tv * 0.8f else tv
             setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
         }
     }
@@ -1309,6 +1359,21 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
     private fun finishCleanly() {
         saveProgressNow(force = true)
         finish()
+    }
+
+    private fun goBack() {
+        val s = hudState.value
+        when {
+            s.scrubMs != null -> endScrub(seek = false)
+            openMenu.value != PlayerMenu.NONE -> {
+                openMenu.value = PlayerMenu.NONE
+                showChromeAutoHide()
+            }
+            // On a TV Back first clears the picture; on a phone a tap does that.
+            !PHONE && s.showNextCard && !chromeVisible.value && s.askResumeSec <= 10 -> cancelNext()
+            !PHONE && chromeVisible.value && s.askResumeSec <= 10 && s.error == null -> chromeVisible.value = false
+            else -> finishCleanly()
+        }
     }
 
     // ── FULL ANDROID TV REMOTE D-PAD HANDLING ──
@@ -1352,21 +1417,8 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
             }
 
             if (code == KeyEvent.KEYCODE_BACK) {
-                when {
-                    menuOpen -> {
-                        openMenu.value = PlayerMenu.NONE
-                        showChromeAutoHide()
-                        return true
-                    }
-                    chromeVisible.value && !resumeOpen && hudState.value.error == null -> {
-                        chromeVisible.value = false
-                        return true
-                    }
-                    else -> {
-                        finishCleanly()
-                        return true
-                    }
-                }
+                goBack()
+                return true
             }
 
             if (code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {

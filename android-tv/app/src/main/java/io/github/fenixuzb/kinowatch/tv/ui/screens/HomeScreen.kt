@@ -35,6 +35,8 @@ import io.github.fenixuzb.kinowatch.tv.KinoWatchTvApp
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvActionButton
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvPosterCard
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvRatingRow
+import io.github.fenixuzb.kinowatch.tv.ui.EDGE
+import io.github.fenixuzb.kinowatch.tv.ui.PHONE
 import io.github.fenixuzb.kinowatch.tv.ui.theme.KwColors
 
 data class ShelfData(
@@ -153,10 +155,10 @@ fun HomeScreen(
                         color = KwColors.TextPrimary,
                         fontSize = 19.sp,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 44.dp),
+                        modifier = Modifier.padding(horizontal = EDGE),
                     )
                     LazyRow(
-                        contentPadding = PaddingValues(horizontal = 44.dp, vertical = 6.dp),
+                        contentPadding = PaddingValues(horizontal = EDGE, vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         items(shelf.items, key = { "${shelf.key}_${it.id}" }) { item ->
@@ -187,8 +189,8 @@ private fun HeroBanner(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 44.dp)
-            .height(295.dp)
+            .padding(horizontal = EDGE)
+            .height(if (PHONE) 250.dp else 295.dp)
             .clip(RoundedCornerShape(24.dp))
             .background(KwColors.BgRaised)
             .border(1.dp, KwColors.Hairline, RoundedCornerShape(24.dp)),
@@ -228,12 +230,12 @@ private fun HeroBanner(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 32.dp, vertical = 24.dp),
+                .padding(horizontal = if (PHONE) 16.dp else 32.dp, vertical = if (PHONE) 16.dp else 24.dp),
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(
-                modifier = Modifier.weight(1f).padding(end = 28.dp),
+                modifier = Modifier.weight(1f).padding(end = if (PHONE) 0.dp else 28.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
@@ -277,15 +279,15 @@ private fun HeroBanner(
                 Text(
                     text = item.title,
                     color = Color.White,
-                    fontSize = 31.sp,
+                    fontSize = if (PHONE) 22.sp else 31.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1,
+                    maxLines = if (PHONE) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
                 )
 
                 TvRatingRow(item = item)
 
-                if (item.plot.isNotBlank()) {
+                if (item.plot.isNotBlank() && !PHONE) {
                     Text(
                         text = item.plot,
                         color = Color(0xFFD0DAE8),
@@ -313,7 +315,7 @@ private fun HeroBanner(
             }
 
             // Crisp right-side poster thumbnail on 4K TV
-            AsyncImage(
+            if (!PHONE) AsyncImage(
                 model = api.imgUrl(item.poster),
                 contentDescription = item.title,
                 contentScale = ContentScale.Crop,

@@ -1,5 +1,6 @@
 package io.github.fenixuzb.kinowatch.tv.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,6 +25,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -38,6 +40,10 @@ import io.github.fenixuzb.kinowatch.tv.data.*
 import io.github.fenixuzb.kinowatch.tv.KinoWatchTvApp
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvActionButton
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvPosterCard
+import io.github.fenixuzb.kinowatch.tv.ui.EDGE
+import io.github.fenixuzb.kinowatch.tv.ui.GRID_GAP
+import io.github.fenixuzb.kinowatch.tv.ui.GRID_POSTER
+import io.github.fenixuzb.kinowatch.tv.ui.PHONE
 import io.github.fenixuzb.kinowatch.tv.ui.theme.KwColors
 import java.util.Locale
 
@@ -47,6 +53,7 @@ fun SearchScreen(
     onOpenDetail: (DiscoverItem) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
+    val keyboard = LocalSoftwareKeyboardController.current
     var results by remember { mutableStateOf<List<DiscoverItem>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -70,14 +77,14 @@ fun SearchScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 44.dp, vertical = 12.dp),
+            .padding(horizontal = EDGE, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
             singleLine = true,
-            placeholder = { Text("Введите название фильма, сериала или актёра…", color = KwColors.TextMuted) },
+            placeholder = { Text(if (PHONE) "Фильм, сериал или актёр" else "Введите название фильма, сериала или актёра…", color = KwColors.TextMuted) },
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = KwColors.Accent) },
             trailingIcon = {
                 if (query.isNotEmpty()) {
@@ -87,7 +94,7 @@ fun SearchScreen(
                 }
             },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = {}),
+            keyboardActions = KeyboardActions(onSearch = { if (PHONE) keyboard?.hide() }),
             shape = RoundedCornerShape(16.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedTextColor = Color.White,
@@ -106,13 +113,13 @@ fun SearchScreen(
             }
             error != null -> Text(error!!, color = KwColors.Error, fontSize = 15.sp)
             query.trim().length < 2 -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Нажмите OK на строке поиска или используйте голосовой ввод пульта", color = KwColors.TextMuted, fontSize = 16.sp)
+                Text(if (PHONE) "Введите хотя бы две буквы" else "Нажмите OK на строке поиска или используйте голосовой ввод пульта", color = KwColors.TextMuted, fontSize = 16.sp)
             }
             results.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("Ничего не найдено по запросу «$query»", color = KwColors.TextSecondary, fontSize = 16.sp)
             }
             else -> LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 154.dp),
+                columns = GridCells.Adaptive(minSize = GRID_POSTER),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
                 contentPadding = PaddingValues(bottom = 40.dp, top = 4.dp),
@@ -164,12 +171,12 @@ fun WatchingScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 44.dp),
+            .padding(horizontal = EDGE),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            TvActionButton("Я смотрю (Сериалы)", active = mode == "serials", onClick = { mode = "serials" })
-            TvActionButton("История просмотров", active = mode == "history", onClick = { mode = "history" })
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            TvActionButton(if (PHONE) "Сериалы" else "Я смотрю (Сериалы)", active = mode == "serials", onClick = { mode = "serials" })
+            TvActionButton(if (PHONE) "История" else "История просмотров", active = mode == "history", onClick = { mode = "history" })
         }
 
         if (loading) {
@@ -184,7 +191,7 @@ fun WatchingScreen(
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 154.dp),
+                columns = GridCells.Adaptive(minSize = GRID_POSTER),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
                 contentPadding = PaddingValues(bottom = 40.dp, top = 4.dp),
@@ -209,6 +216,7 @@ fun CollectionsScreen(
 ) {
     var collections by remember { mutableStateOf<List<DiscoverCollection>>(emptyList()) }
     var selected by remember { mutableStateOf<DiscoverCollection?>(null) }
+    BackHandler(enabled = selected != null) { selected = null }
     var items by remember { mutableStateOf<List<DiscoverItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
 
@@ -238,11 +246,15 @@ fun CollectionsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 44.dp),
+            .padding(horizontal = EDGE),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         if (selected != null) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            FlowRow(
+                itemVerticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 TvActionButton("Все подборки", icon = Icons.AutoMirrored.Rounded.ArrowBack, onClick = { selected = null })
                 Text(selected!!.title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             }
@@ -252,7 +264,7 @@ fun CollectionsScreen(
                 ListError(error!!) { retry++ }
             } else {
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 154.dp),
+                    columns = GridCells.Adaptive(minSize = GRID_POSTER),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                     contentPadding = PaddingValues(bottom = 40.dp, top = 4.dp),
@@ -349,7 +361,7 @@ fun BookmarksScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 44.dp),
+            .padding(horizontal = EDGE),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -372,7 +384,7 @@ fun BookmarksScreen(
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 154.dp),
+                columns = GridCells.Adaptive(minSize = GRID_POSTER),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
                 contentPadding = PaddingValues(bottom = 40.dp, top = 4.dp),
@@ -426,7 +438,7 @@ fun TvChannelsScreen(
         columns = GridCells.Adaptive(minSize = 250.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
-        contentPadding = PaddingValues(horizontal = 44.dp, vertical = 12.dp),
+        contentPadding = PaddingValues(horizontal = EDGE, vertical = 12.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
         items(channels, key = { it.id }) { ch ->
@@ -486,11 +498,11 @@ fun SettingsScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 44.dp, vertical = 14.dp),
+        contentPadding = PaddingValues(horizontal = EDGE, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        item {
-            Text("Настройки KinoWatch TV", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+        if (!PHONE) item {
+            Text("Настройки", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
         }
 
         // Account Card
@@ -517,10 +529,9 @@ fun SettingsScreen(
             )
         }
 
-        item { RemoteCard(api, prefs) }
-
-        // The launcher's "Continue watching" row
-        item {
+        // What only a TV has: the phone as its remote and the launcher's row
+        if (!PHONE) item { RemoteCard(api, prefs) }
+        if (!PHONE) item {
             SettingsCard(
                 title = "«Продолжить просмотр» на главном экране ТВ",
                 subtitle = "Начатый фильм или следующая серия в ряду лаунчера: запускается одним нажатием",
@@ -541,7 +552,7 @@ fun SettingsScreen(
         item {
             SettingsCard(
                 title = "Кадры при перемотке",
-                subtitle = "Показывает, куда вы перематываете. Выключите, если телевизор старый и видео дёргается",
+                subtitle = "Показывает, куда вы перематываете. Выключите, если устройство старое и видео дёргается",
                 action = {
                     TvActionButton(
                         text = if (settings.seekPreview) "Включено" else "Выключено",
@@ -553,7 +564,7 @@ fun SettingsScreen(
         }
 
         // AFR (Auto Frame Rate)
-        item {
+        if (!PHONE) item {
             SettingsCard(
                 title = "Частота экрана под видео",
                 subtitle = "Автоматически подстраивает частоту ТВ (23.976 / 24 / 25 / 50 / 60 Гц) под видео",
@@ -598,7 +609,8 @@ fun SettingsScreen(
         item {
             SettingsCard(
                 title = "Догрузка серии на накопитель",
-                subtitle = "Качает серию наперёд, чтобы досмотреть без интернета. Просмотренное сразу удаляется, после выхода из плеера ничего не остаётся",
+                subtitle = "Качает серию наперёд, чтобы досмотреть без интернета. Просмотренное сразу удаляется, после выхода из плеера ничего не остаётся" +
+                    if (PHONE) ". В мобильной сети расходует трафик" else "",
                 action = {
                     TvActionButton(
                         text = if (settings.prefetchGb > 0) "До ${settings.prefetchGb} ГБ" else "Выключено",
@@ -683,7 +695,7 @@ fun SettingsScreen(
             }
             SettingsCard(
                 title = "Размер субтитров в плеере",
-                subtitle = "Масштаб шрифта субтитров на 4K экране",
+                subtitle = "Масштаб шрифта субтитров",
                 action = {
                     TvActionButton(
                         text = lbl,
@@ -714,10 +726,11 @@ fun SettingsScreen(
                         .padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column {
                             Text("Сервер видео (4K: ${if (dev.support4k) "ВКЛ" else "ВЫКЛ"} · HDR: ${if (dev.supportHdr) "ВКЛ" else "ВЫКЛ"})", color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
@@ -806,13 +819,25 @@ internal fun SettingsCard(
     subtitle: String,
     action: @Composable () -> Unit,
 ) {
+    val card = Modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(18.dp))
+        .background(KwColors.Card)
+        .border(1.dp, KwColors.Hairline, RoundedCornerShape(18.dp))
+        .padding(horizontal = if (PHONE) 16.dp else 20.dp, vertical = 16.dp)
+    if (PHONE) {
+        Column(card, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column {
+                Text(title, color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(3.dp))
+                Text(subtitle, color = KwColors.TextSecondary, fontSize = 13.sp)
+            }
+            action()
+        }
+        return
+    }
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(KwColors.Card)
-            .border(1.dp, KwColors.Hairline, RoundedCornerShape(18.dp))
-            .padding(horizontal = 20.dp, vertical = 16.dp),
+        modifier = card,
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {

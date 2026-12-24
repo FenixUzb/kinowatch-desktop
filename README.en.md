@@ -19,6 +19,7 @@ You need a kino.watch account with an active subscription. This is a hobby proje
 - **Phone remote.** Search from the phone, play on the TV, pause, seek and switch audio. What you started on the computer goes on on the TV. Switch it on in the TV settings; it works on the home network while the TV app is open.
 - **Watch together.** Pause, seeking and episode changes are repeated on a second screen on the same home network.
 - **Sharper picture.** "Clarity" and "Anime" modes for older shows, computed on the graphics card.
+- **Android apps.** Separate versions for a TV and for a phone; the phone one works in portrait and landscape. Both are on the releases page.
 - **"Continue watching" on the Android TV home screen.** An episode starts with one press, if the launcher supports that row.
 - **Stop after N episodes**, and watched marks in the library.
 - **Memory buffer.** An episode is assembled in RAM and written to disk once. You set the limit; anything above it goes to disk.

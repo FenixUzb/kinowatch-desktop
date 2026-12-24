@@ -1,9 +1,13 @@
 package io.github.fenixuzb.kinowatch.tv.core
 
 import android.content.Context
+import io.github.fenixuzb.kinowatch.tv.BuildConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+
+// A phone is often on mobile data: there it is switched on by hand.
+private val PREFETCH_GB = if (BuildConfig.PHONE) 0 else 4
 
 data class TvSettings(
     val statsMode: String = "bar",          // "bar" | "always" | "off"
@@ -14,7 +18,7 @@ data class TvSettings(
     val preferredQuality: String = "",      // "" (Auto 4K) | "2160p" | "1080p" | "720p"
     val subSize: String = "md",             // "sm" | "md" | "lg"
     val hideAnimeOnHome: Boolean = false,
-    val prefetchGb: Int = 4,                // read-ahead on the TV's storage, 0 = off
+    val prefetchGb: Int = PREFETCH_GB,      // read-ahead on the device's storage, 0 = off
     val remoteEnabled: Boolean = false,     // phone remote and shared room, open to the home network
     val seekPreview: Boolean = true,        // pictures over the seek bar
     val launcherRow: Boolean = true,        // "Continue watching" on the TV's home screen
@@ -34,7 +38,7 @@ class TvPrefs(context: Context) {
         preferredQuality = sp.getString("preferred_quality", "") ?: "",
         subSize = sp.getString("sub_size", "md") ?: "md",
         hideAnimeOnHome = sp.getBoolean("hide_anime", false),
-        prefetchGb = sp.getInt("prefetch_gb", 4),
+        prefetchGb = sp.getInt("prefetch_gb", PREFETCH_GB),
         remoteEnabled = sp.getBoolean("remote_enabled", false),
         seekPreview = sp.getBoolean("seek_preview", true),
         launcherRow = sp.getBoolean("launcher_row", true),
