@@ -36,8 +36,9 @@ import {
   PlayerIconSubBadge,
   PlayerIconZoom,
 } from "./PlayerIcons";
-import { api, imgURL, isNavigationAbort, type SkipSegment, type StreamSubtitle } from "../api";
+import { api, imgURL, isNavigationAbort, type PrefetchStatus, SkipSegment, type StreamSubtitle } from "../api";
 import { skipIntroMode } from "../lib/skip";
+import { wantsPrefetch } from "../lib/prefetch";
 import { consumeOrFetchStream, invalidateFeedCache, invalidateStreamCache, prefetchStream } from "../lib/ramCache";
 import { readPrefs, usePrefs, type LevelerMode, type StatsMode } from "../lib/prefs";
 import { useI18n } from "../i18n";
@@ -66,6 +67,12 @@ export interface PlayerEpisode {
 type SubSize = "sm" | "md" | "lg";
 type ZoomMode = "contain" | "cover" | "wide20" | "cinema" | "fill";
 type PlayerSkipSeg = SkipSegment & { kind: "intro" | "credits" };
+
+function prefetchNote(p: PrefetchStatus): string {
+  if (p.complete) return "Серия в памяти до конца";
+  const ahead = `${fmtTime(p.aheadSec)} впереди в памяти`;
+  return p.capped ? `${ahead} (лимит памяти)` : ahead;
+}
 
 interface LevelOpt {
   id: number;
@@ -561,6 +568,14 @@ export function Player({
   const [chrome, setChrome] = useState(true); // controls visible
   const [introSkipped, setIntroSkipped] = useState(false);
   const [skipLookupDone, setSkipLookupDone] = useState(false);
+  const [prefetch, setPrefetch] = useState<PrefetchStatus | null>(null);
+  const [prefetchForced, setPrefetchForced] = useState<boolean | null>(null);
+  const prefetchRef = useRef<PrefetchStatus | null>(null);
+  prefetchRef.current = prefetch;
+  const prefetchForcedRef = useRef(prefetchForced);
+  prefetchForcedRef.current = prefetchForced;
+  const pinnedLevelRef = useRef(false);
+  const ramLimitRef = useRef(0);
   const [nextCanceled, setNextCanceled] = useState(false);
   const nextCanceledRef = useRef(false);
   nextCanceledRef.current = nextCanceled;
@@ -2001,6 +2016,12 @@ export function Player({
             maybeStart();
           }
         });
+        if ((Hls.Events as any).FRAG_BUFFERED) {
+          hls.on((Hls.Events as any).FRAG_BUFFERED, () => {
+            retries = 0;
+            cdnRefreshes = 0;
+          });
+        }
         hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => alive && hls && readAudio(hls));
         hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, () => alive && hls && setActiveAudio(hls.audioTrack));
         if ((Hls.Events as any).SUBTITLE_TRACKS_UPDATED) {
@@ -2010,7 +2031,7 @@ export function Player({
           if (!alive || !hls) return;
           const idxLvl = typeof (data as any)?.level === "number" ? (data as any).level : hls.currentLevel;
           setPlayingLevelIdx(idxLvl);
-          setActiveLevel(hls.autoLevelEnabled ? -1 : hls.currentLevel);
+          setActiveLevel(hls.autoLevelEnabled || pinnedLevelRef.current ? -1 : hls.currentLevel);
         });
         if ((Hls.Events as any).FRAG_CHANGED) {
           hls.on((Hls.Events as any).FRAG_CHANGED, (_evt: any, data: any) => {
@@ -2021,9 +2042,26 @@ export function Player({
             }
           });
         }
+        // Seconds of video that will play with no network at all.
+        const inHand = () => {
+          let end = video.currentTime;
+          for (let i = 0; i < video.buffered.length; i++) {
+            if (video.buffered.start(i) <= end + 0.5) end = Math.max(end, video.buffered.end(i));
+          }
+          return Math.max(end - video.currentTime, prefetchRef.current?.aheadSec || 0);
+        };
+        const retryLater = () => {
+          window.clearTimeout(cdnTimer);
+          cdnTimer = window.setTimeout(() => alive && hls?.startLoad(), 3000);
+        };
         hls.on(Hls.Events.ERROR, (_evt, data) => {
           if (!data.fatal || !hls) return;
           const httpCode = (data as any)?.response?.code || 0;
+          // A lost connection is no reason to drop what can still be watched.
+          if (data.type === Hls.ErrorTypes.NETWORK_ERROR && httpCode !== 403 && inHand() > 15) {
+            retryLater();
+            return;
+          }
           // CDN 403 / Network Auto-Recovery + Backup Server Failover:
           // Attempt 1 refreshes signed link on primary CDN; attempt 2 switches
           // the KinoPub device to the configured backup CDN server and resumes seamlessly.
@@ -2077,7 +2115,10 @@ export function Player({
                     start(fresh.playUrl, resumePos);
                   })
                   .catch(() => {
-                    if (alive) {
+                    if (alive && inHand() > 15) {
+                      setCdnRetrying(false);
+                      retryLater();
+                    } else if (alive) {
                       setCdnRetrying(false);
                       setError(tRef.current("Playback error — try reopening."));
                     }
@@ -2316,10 +2357,72 @@ export function Player({
     writeTitlePrefs(id, { quality: label });
     const hls = hlsRef.current;
     if (hls) {
+      pinnedLevelRef.current = false;
       hls.currentLevel = i;
       setActiveLevel(i);
     }
   };
+
+  // Read the rest of the episode into RAM, see internal/gui/prefetch.go.
+  useEffect(() => {
+    setPrefetch(null);
+    setPrefetchForced(null);
+    pinnedLevelRef.current = false;
+    if (directPlayUrl || typeof api.prefetch !== "function") return;
+    let alive = true;
+    let running = false;
+    let playedSec = 0;
+    let busy = false;
+    const tick = async () => {
+      const hls = hlsRef.current;
+      const v = videoRef.current;
+      if (!hls || !v || busy) return;
+      if (!v.paused) playedSec += 2;
+      const level = hls.levels?.[hls.loadLevel] as any;
+      const video: string = level?.uri || level?.url?.[0] || "";
+      if (!video) return;
+      const wanted = wantsPrefetch({
+        mode: prefsRef.current.prefetchMode,
+        forced: prefetchForcedRef.current,
+        playedSec,
+        estimateBytes: ((level.bitrate || 0) * (isFinite(v.duration) ? v.duration : 0)) / 8,
+        limitBytes: (ramLimitRef.current || 0) * 1024 * 1024,
+      });
+      busy = true;
+      try {
+        if (wanted) {
+          // Cached segments arrive instantly, which would talk Auto into a
+          // quality that is not being cached: hold the one playing.
+          if (hls.autoLevelEnabled) {
+            pinnedLevelRef.current = true;
+            hls.loadLevel = hls.loadLevel;
+          }
+          const audio: string = (hls.audioTracks?.[hls.audioTrack] as any)?.url || "";
+          const status = await api.prefetch(audio ? [video, audio] : [video], v.currentTime);
+          running = true;
+          if (alive) setPrefetch(status);
+        } else if (running) {
+          running = false;
+          if (pinnedLevelRef.current) {
+            pinnedLevelRef.current = false;
+            hls.loadLevel = -1;
+          }
+          await api.stopPrefetch();
+          if (alive) setPrefetch(null);
+        }
+      } catch {
+        /* playback does not depend on it */
+      } finally {
+        busy = false;
+      }
+    };
+    const timer = window.setInterval(() => void tick(), 2000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+      if (running) void api.stopPrefetch().catch(() => {});
+    };
+  }, [id, season, episode, directPlayUrl]);
 
   // Load target download folder & RAM-buffer status from app settings for the in-player Download button.
   useEffect(() => {
@@ -2334,6 +2437,7 @@ export function Player({
           ramBuffer: s.ramBuffer !== false,
           ramLimitMb: s.ramBufferLimitMb || 6144,
         });
+        ramLimitRef.current = s.ramBufferLimitMb || 6144;
       })
       .catch(() => {});
     return () => {
@@ -2506,7 +2610,7 @@ export function Player({
     intro: skipSegs.find((s) => s.kind === "intro") || null,
     skippedByGuess: introSkipped,
   });
-  const showFloatingSkipIntro = !error && !askResume && !showNextOverlay && skipMode !== null;
+  const showFloatingSkipIntro = !error && !askResume && !showNextOverlay && !openMenu && skipMode !== null;
 
   // Smart 21:9 Ultrawide + standard aspect math:
   // - Native 21:9 (e.g. 3840x1600 = 2.40:1) fills 3440x1440 naturally in contain/cover without over-zooming.
@@ -3097,6 +3201,7 @@ export function Player({
                   <div className="text-[11px] text-white/68 kw-num">
                     Буфер {osdStats.bufAhead} · Дропы {osdStats.dropped}
                     {prefs.audioLeveler !== "off" ? ` · DSP: ${LEVELER_LABELS[prefs.audioLeveler]}` : ""}
+                    {prefetch?.active ? ` · ${prefetch.complete ? "серия в памяти" : `+${fmtTime(prefetch.aheadSec)} в памяти`}` : ""}
                     {skipSegs.length > 0 ? ` · SkipDB (${skipSources.join(",") || skipSegs.length})` : ""}
                   </div>
                 </button>
@@ -3127,7 +3232,8 @@ export function Player({
           {(() => {
             const shownCurrent = scrubTime !== null ? scrubTime : current;
             const playedPct = duration > 0 ? Math.max(0, Math.min(100, (shownCurrent / duration) * 100)) : 0;
-            const bufferedPct = duration > 0 ? Math.max(playedPct, Math.min(100, (buffered / duration) * 100)) : 0;
+            const loadedTo = Math.max(buffered, prefetch ? current + prefetch.aheadSec : 0);
+            const bufferedPct = duration > 0 ? Math.max(playedPct, Math.min(100, (loadedTo / duration) * 100)) : 0;
             const activeTip =
               scrubTime !== null && duration > 0
                 ? { time: scrubTime, pct: playedPct }
@@ -3896,6 +4002,28 @@ export function Player({
                         >
                           <ExternalLink className="h-4 w-4 text-[#7FBCFF]" />
                           <span>Открыть в mpv / VLC / MPC</span>
+                        </button>
+                      )}
+                      {!directPlayUrl && typeof api.prefetch === "function" && (
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={!!prefetch?.active}
+                          onClick={() => setPrefetchForced(!prefetch?.active)}
+                          className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-[13px] text-white/85 transition hover:bg-white/8 hover:text-white"
+                        >
+                          <span className="flex min-w-0 items-center gap-2.5">
+                            <Download className="h-4 w-4 shrink-0 text-[#7FBCFF]" />
+                            <span className="min-w-0">
+                              <span className="block truncate">Догрузить серию в память</span>
+                              <span className="block truncate text-[10.5px] text-white/50">
+                                {prefetch?.active ? prefetchNote(prefetch) : "Досмотрите даже без интернета"}
+                              </span>
+                            </span>
+                          </span>
+                          <span className="text-[11px] font-semibold text-[#7FBCFF]">
+                            {(prefetchForced ?? !!prefetch?.active) ? "Вкл" : "Выкл"}
+                          </span>
                         </button>
                       )}
                       <button

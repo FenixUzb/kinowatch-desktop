@@ -237,6 +237,15 @@ export interface StreamInfo {
   subtitles?: StreamSubtitle[];
 }
 
+export interface PrefetchStatus {
+  active: boolean;
+  aheadSec: number;
+  bytes: number;
+  limitBytes: number;
+  complete: boolean;
+  capped: boolean;
+}
+
 export interface SkipSegment {
   start: number;
   end: number;
@@ -906,6 +915,11 @@ export const api = {
     req<DiscoverDetail>("GET", `/api/discover/item?id=${encodeURIComponent(id)}`),
   discoverSimilar: (id: string) =>
     req<{ items: DiscoverItem[] }>("GET", `/api/discover/similar?id=${encodeURIComponent(id)}`),
+
+  // Read-ahead of the playing episode into the server's RAM.
+  prefetch: (playlists: string[], position: number) =>
+    req<PrefetchStatus>("POST", "/api/hls/prefetch", { playlists, position }),
+  stopPrefetch: () => req<PrefetchStatus>("DELETE", "/api/hls/prefetch"),
 
   // Skip markers, TV, comments, trailers, votes and device settings
   skipSegments: (params: { imdb?: string; season: number; episode: number; duration?: number; mediaId?: number }) => {

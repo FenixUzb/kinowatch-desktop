@@ -170,8 +170,25 @@ func (s *Server) handleHLSProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp, err := s.fetchHLS(r.Context(), raw, r.Header.Get("Range"))
+	rng := r.Header.Get("Range")
+	if s.prefetch != nil {
+		if data, ctype, ok := s.prefetch.get(r.Context(), raw, rng); ok {
+			writeCachedSegment(w, data, ctype, rng)
+			return
+		}
+	}
+
+	resp, err := s.fetchHLS(r.Context(), raw, rng)
 	if err != nil {
+		// A playlist seen before still works with the network gone.
+		if s.prefetch != nil {
+			if body, ok := s.prefetch.playlist(raw); ok {
+				w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+				w.Header().Set("Cache-Control", "no-store")
+				_, _ = io.WriteString(w, s.rewriteManifest(body, target))
+				return
+			}
+		}
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
 	}
@@ -188,6 +205,9 @@ func (s *Server) handleHLSProxy(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			writeErr(w, http.StatusBadGateway, err.Error())
 			return
+		}
+		if s.prefetch != nil && resp.StatusCode == http.StatusOK {
+			s.prefetch.remember(raw, string(body))
 		}
 		rewritten := s.rewriteManifest(string(body), target)
 		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")

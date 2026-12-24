@@ -1,0 +1,181 @@
+package gui
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+const prefetchList = "https://cdn.example.com/v/index.m3u8"
+
+func vod(n int) string {
+	b := "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4\"\n"
+	for i := range n {
+		b += "#EXTINF:10.0,\nseg" + string(rune('a'+i)) + ".ts\n"
+	}
+	return b + "#EXT-X-ENDLIST\n"
+}
+
+type fakeCDN struct {
+	mu    sync.Mutex
+	calls map[string]int
+	down  atomic.Bool
+	gate  chan struct{} // when set, downloads wait for it
+}
+
+func (c *fakeCDN) fetch(ctx context.Context, raw, _ string) ([]byte, string, error) {
+	c.mu.Lock()
+	c.calls[raw]++
+	c.mu.Unlock()
+	if c.gate != nil {
+		select {
+		case <-c.gate:
+		case <-ctx.Done():
+			return nil, "", ctx.Err()
+		}
+	}
+	if c.down.Load() {
+		return nil, "", errors.New("offline")
+	}
+	return []byte(strings.Repeat("x", 100)), "video/mp2t", nil
+}
+
+func (c *fakeCDN) count(raw string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.calls[raw]
+}
+
+func newTestPrefetcher(limit int64) (*prefetcher, *fakeCDN) {
+	cdn := &fakeCDN{calls: map[string]int{}}
+	p := newPrefetcher(cdn.fetch, func() int64 { return limit })
+	p.remember(prefetchList, vod(6))
+	return p, cdn
+}
+
+func waitStatus(t *testing.T, p *prefetcher, ok func(prefetchStatus) bool) prefetchStatus {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		st := p.status()
+		if ok(st) {
+			return st
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("status never matched: %+v", st)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func segURL(name string) string { return "https://cdn.example.com/v/" + name }
+
+func TestParseSegmentsByteRangesAndLive(t *testing.T) {
+	base, _ := url.Parse(prefetchList)
+	body := "#EXTM3U\n#EXT-X-MAP:URI=\"a.mp4\",BYTERANGE=\"50@0\"\n#EXTINF:4,\n#EXT-X-BYTERANGE:100@50\na.mp4\n#EXTINF:4,\n#EXT-X-BYTERANGE:10\na.mp4\n#EXT-X-ENDLIST\n"
+	segs := parseSegments(body, base, 0)
+	var got []string
+	for _, g := range segs {
+		got = append(got, g.rng)
+	}
+	if want := "bytes=0-49 bytes=50-149 bytes=150-159"; strings.Join(got, " ") != want {
+		t.Fatalf("ranges = %v, want %s", got, want)
+	}
+	if segs[2].start != 4 || segs[2].end != 8 {
+		t.Fatalf("times = %v-%v", segs[2].start, segs[2].end)
+	}
+	if n := parseSegments("#EXTM3U\n#EXTINF:4,\nlive.ts\n", base, 0); n != nil {
+		t.Fatalf("live playlist parsed: %v", n)
+	}
+}
+
+func TestPrefetchReadsToTheEndAndSurvivesOffline(t *testing.T) {
+	s := &Server{hlsKey: randomKey(32), settings: &settingsStore{}}
+	p, cdn := newTestPrefetcher(1 << 20)
+	s.prefetch = p
+	defer p.stop()
+
+	p.update([]string{prefetchList}, 25)
+	st := waitStatus(t, p, func(st prefetchStatus) bool { return st.Complete })
+	if st.AheadSec != 35 || st.Bytes != 500 {
+		t.Fatalf("status = %+v, want 35 s ahead and 500 bytes", st)
+	}
+	if cdn.count(segURL("sega.ts")) != 0 || cdn.count(segURL("segb.ts")) != 0 {
+		t.Fatal("downloaded what was already played")
+	}
+
+	cdn.down.Store(true)
+	for _, name := range []string{"init.mp4", "segc.ts", "segf.ts"} {
+		w := httptest.NewRecorder()
+		s.handleHLSProxy(w, httptest.NewRequest(http.MethodGet, s.proxiedHLSURL(segURL(name)), nil))
+		if w.Code != http.StatusOK || w.Body.Len() != 100 {
+			t.Fatalf("%s offline: HTTP %d, %d bytes", name, w.Code, w.Body.Len())
+		}
+	}
+	p.stop()
+	if st := p.status(); st.Active || st.Bytes != 0 {
+		t.Fatalf("after stop: %+v", st)
+	}
+}
+
+func TestPrefetchPlayerJoinsTheDownloadUnderWay(t *testing.T) {
+	p, cdn := newTestPrefetcher(1 << 20)
+	cdn.gate = make(chan struct{})
+	defer p.stop()
+	p.update([]string{prefetchList}, 0)
+
+	got := make(chan bool)
+	for range 2 {
+		go func() {
+			_, _, ok := p.get(context.Background(), segURL("sege.ts"), "")
+			got <- ok
+		}()
+	}
+	time.Sleep(50 * time.Millisecond)
+	close(cdn.gate)
+	if !<-got || !<-got {
+		t.Fatal("segment not delivered")
+	}
+	waitStatus(t, p, func(st prefetchStatus) bool { return st.Complete })
+	if n := cdn.count(segURL("sege.ts")); n != 1 {
+		t.Fatalf("segment downloaded %d times", n)
+	}
+}
+
+func TestPrefetchStaysWithinItsLimit(t *testing.T) {
+	p, cdn := newTestPrefetcher(300)
+	defer p.stop()
+	p.update([]string{prefetchList}, 0)
+	st := waitStatus(t, p, func(st prefetchStatus) bool { return st.Capped })
+	// The workers already under way may overshoot by one segment each.
+	if st.Bytes > 300+100*prefetchWorkers {
+		t.Fatalf("holds %d bytes", st.Bytes)
+	}
+	// Moving on drops what was played and makes room for what comes next.
+	p.update([]string{prefetchList}, 55)
+	waitStatus(t, p, func(st prefetchStatus) bool { return st.Complete })
+	if cdn.count(segURL("segf.ts")) != 1 {
+		t.Fatal("the last segment was not fetched")
+	}
+}
+
+func TestPrefetchRejectsForeignLinksAndCanBeOff(t *testing.T) {
+	s := &Server{hlsKey: randomKey(32), settings: &settingsStore{}}
+	if _, ok := s.verifiedHLSTarget("/api/hls?u=" + url.QueryEscape(prefetchList) + "&s=00"); ok {
+		t.Fatal("unsigned link accepted")
+	}
+	if raw, ok := s.verifiedHLSTarget("http://127.0.0.1:1" + s.proxiedHLSURL(prefetchList)); !ok || raw != prefetchList {
+		t.Fatalf("own link refused: %q", raw)
+	}
+	p, _ := newTestPrefetcher(0)
+	if st := p.update([]string{prefetchList}, 0); st.Active {
+		t.Fatal("a zero limit still started")
+	}
+}
