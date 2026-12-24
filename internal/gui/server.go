@@ -67,6 +67,8 @@ type Server struct {
 	// every audio/video rendition playlist at once, and the CDN rate-limits the
 	// burst with transient 403s. Smoothing the burst keeps playback reliable.
 	hlsSem chan struct{}
+	// prefetch keeps the rest of the episode being watched in RAM.
+	prefetch *prefetcher
 
 	// Cached HLS fetch client, so every proxied segment shares ONE connection
 	// pool. Building a client per request gave each segment its own pool: no
@@ -116,6 +118,7 @@ func NewServer(version string, static fs.FS) *Server {
 		imgCache: newRAMCache(int64(budget("KINOWATCH_IMG_CACHE_MB", 256, 48)) << 20),
 		apiCache: newRAMCache(int64(budget("KINOWATCH_API_CACHE_MB", 64, 12)) << 20),
 	}
+	s.prefetch = newPrefetcher(s.fetchSegment, s.prefetchLimit)
 	// Teach the scheduler how to launch a job: resolve the single shared API
 	// client (nil when not signed in → run() fails the job with a clear message)
 	// and start the run goroutine. Sharing one client across discovery and every
@@ -297,6 +300,8 @@ func (s *Server) routes() {
 	mux.HandleFunc("GET /api/discover/stream", s.handleDiscoverStream)
 	mux.HandleFunc("POST /api/discover/marktime", s.handleDiscoverMarkTime)
 	mux.HandleFunc("GET /api/hls", s.handleHLSProxy)
+	mux.HandleFunc("POST /api/hls/prefetch", s.handlePrefetch)
+	mux.HandleFunc("DELETE /api/hls/prefetch", s.handlePrefetchStop)
 	mux.HandleFunc("GET /api/subtitle", s.handleSubtitleProxy)
 	mux.HandleFunc("POST /api/player/lease", s.handlePlaybackLease)
 	mux.HandleFunc("POST /api/player/external", s.handleExternalPlayer)

@@ -68,6 +68,8 @@ export const ALL_HOME_TABS: HomeTabDef[] = [
   { key: "tab_library", label: "Загрузки", icon: Download, defaultOn: false, isHomeShelf: false },
 ];
 
+export type PrefetchMode = "auto" | "always" | "off";
+
 export interface Prefs {
   accentColor: string; // "adaptive" or hex preset
   headerStyle: HeaderStyle;
@@ -89,6 +91,8 @@ export interface Prefs {
   audioLeveler: LevelerMode;
   skipIntroAuto: boolean;
   statsMode: StatsMode;
+  // Read the rest of the episode into RAM while watching (lib/prefetch.ts).
+  prefetchMode: PrefetchMode;
   // CDN server primary + backup failover (auto-selected after Speedtest)
   cdnPrimaryId: string;
   cdnPrimaryLabel: string;
@@ -120,6 +124,7 @@ export const DEFAULT_PREFS: Prefs = {
   audioLeveler: "off",
   skipIntroAuto: false,
   statsMode: "bar",
+  prefetchMode: "auto",
   cdnPrimaryId: "",
   cdnPrimaryLabel: "",
   cdnBackupId: "",

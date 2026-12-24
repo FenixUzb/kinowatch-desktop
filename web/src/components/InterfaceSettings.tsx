@@ -431,6 +431,33 @@ export function InterfaceSettings() {
           </div>
         </div>
 
+        <div className="space-y-1.5">
+          <p className="text-sm font-medium">Догружать серию в память целиком</p>
+          <p className="text-xs opacity-60">
+            Чтобы досмотреть, если пропадёт интернет. «Авто» начинает после минуты просмотра и только если серия
+            помещается в лимит RAM из настроек загрузок.
+          </p>
+          <div className="flex gap-1">
+            {(
+              [
+                ["auto", "Авто"],
+                ["always", "Всегда"],
+                ["off", "Выкл"],
+              ] as const
+            ).map(([val, lbl]) => (
+              <button
+                key={val}
+                type="button"
+                aria-pressed={prefs.prefetchMode === val}
+                onClick={() => setPrefs({ prefetchMode: val })}
+                className={clsx("kw-pill flex-1 py-1.5 text-xs", prefs.prefetchMode === val && "kw-pill-active")}
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <ToggleRow
           label="Автоматически пропускать заставку и титры"
           hint="Данные из 4 баз (kw.xlnt.ovh, IntroDB, SkipDB, TheIntroDB). Без настройки в плеере появляется кнопка."
