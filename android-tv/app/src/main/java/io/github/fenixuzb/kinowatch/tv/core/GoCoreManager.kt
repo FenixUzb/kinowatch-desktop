@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import io.github.fenixuzb.kinowatch.tv.BuildConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -196,7 +197,7 @@ class GoCoreManager(
         val given = if (Build.VERSION.SDK_INT >= 25) {
             Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
         } else null
-        return given?.takeIf { it.isNotBlank() } ?: Build.MODEL ?: "Телевизор"
+        return given?.takeIf { it.isNotBlank() } ?: Build.MODEL ?: if (BuildConfig.PHONE) "Телефон" else "Телевизор"
     }
 
     private fun probeHealth(url: String): Boolean {
@@ -219,6 +220,7 @@ class GoCoreManager(
 
     companion object {
         private const val TAG = "KinoWatchCore"
-        private const val DEFAULT_PORT = 18791
+        // Each app has its own engine and sign-in, also when both are on one device.
+        private val DEFAULT_PORT = if (BuildConfig.PHONE) 18792 else 18791
     }
 }

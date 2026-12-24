@@ -6,6 +6,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -27,6 +30,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,6 +46,8 @@ import kotlin.coroutines.cancellation.CancellationException
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvActionButton
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvPosterCard
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvRatingRow
+import io.github.fenixuzb.kinowatch.tv.ui.EDGE
+import io.github.fenixuzb.kinowatch.tv.ui.PHONE
 import io.github.fenixuzb.kinowatch.tv.ui.theme.KwColors
 
 @Composable
@@ -168,20 +174,22 @@ fun DetailScreen(
 
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = 28.dp, bottom = 52.dp),
+                contentPadding = PaddingValues(top = if (PHONE) 0.dp else 28.dp, bottom = 52.dp),
                 verticalArrangement = Arrangement.spacedBy(26.dp),
             ) {
                 // Header + Hero Card
                 item(key = "detail_hero") {
+                    if (PHONE) PhonePicture(api.imgUrl(d.item.widePoster.ifBlank { d.item.poster }), onBack)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 48.dp),
+                            .padding(horizontal = DETAIL_EDGE)
+                            .padding(top = if (PHONE) 14.dp else 0.dp),
                         horizontalArrangement = Arrangement.spacedBy(32.dp),
                         verticalAlignment = Alignment.Top,
                     ) {
                         // Crisp 2:3 poster
-                        AsyncImage(
+                        if (!PHONE) AsyncImage(
                             model = api.imgUrl(d.item.poster),
                             contentDescription = d.item.title,
                             contentScale = ContentScale.Crop,
@@ -197,9 +205,10 @@ fun DetailScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             // Top meta line
-                            Row(
+                            FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                itemVerticalAlignment = Alignment.CenterVertically,
                             ) {
                                 if (d.item.year > 0) {
                                     MetaPill(d.item.year.toString())
@@ -220,9 +229,9 @@ fun DetailScreen(
                             Text(
                                 text = d.item.title,
                                 color = Color.White,
-                                fontSize = 34.sp,
+                                fontSize = if (PHONE) 24.sp else 34.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                maxLines = 2,
+                                maxLines = if (PHONE) 3 else 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
 
@@ -234,9 +243,10 @@ fun DetailScreen(
                                 )
                             }
 
-                            Row(
+                            FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                itemVerticalAlignment = Alignment.CenterVertically,
                             ) {
                                 TvRatingRow(item = d.item)
                                 if (d.item.genres.isNotEmpty()) {
@@ -250,38 +260,15 @@ fun DetailScreen(
                                 }
                             }
 
-                            if (d.item.plot.isNotBlank()) {
-                                Text(
-                                    text = d.item.plot,
-                                    color = Color(0xFFD5DFED),
-                                    fontSize = 14.5.sp,
-                                    lineHeight = 21.sp,
-                                    maxLines = 4,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-
-                            if (d.director.isNotBlank() || d.cast.isNotBlank()) {
-                                val credits = buildString {
-                                    if (d.director.isNotBlank()) append("Режиссёр: ${d.director}")
-                                    if (d.director.isNotBlank() && d.cast.isNotBlank()) append("   ·   ")
-                                    if (d.cast.isNotBlank()) append("В ролях: ${d.cast}")
-                                }
-                                Text(
-                                    text = credits,
-                                    color = KwColors.TextMuted,
-                                    fontSize = 12.5.sp,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+                            if (!PHONE) About(d)
 
                             Spacer(Modifier.height(6.dp))
 
                             // Action Row (Watch gets initial D-Pad focus!)
-                            Row(
+                            FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                itemVerticalAlignment = Alignment.CenterVertically,
                             ) {
                                 TvActionButton(
                                     text = watchLabel,
@@ -328,12 +315,14 @@ fun DetailScreen(
                                         }
                                     },
                                 )
-                                TvActionButton(
+                                if (!PHONE) TvActionButton(
                                     text = "Назад",
                                     icon = Icons.AutoMirrored.Rounded.ArrowBack,
                                     onClick = onBack,
                                 )
                             }
+                            // On a phone the buttons come first, under the thumb.
+                            if (PHONE) About(d)
                         }
                     }
                 }
@@ -343,7 +332,7 @@ fun DetailScreen(
                     item(key = "seasons_tabs") {
                         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             LazyRow(
-                                contentPadding = PaddingValues(horizontal = 48.dp),
+                                contentPadding = PaddingValues(horizontal = DETAIL_EDGE),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 items(d.seasons, key = { it.number }) { s ->
@@ -357,7 +346,7 @@ fun DetailScreen(
 
                             val curSeason = d.seasons.find { it.number == selectedSeason } ?: d.seasons.first()
                             LazyRow(
-                                contentPadding = PaddingValues(horizontal = 48.dp, vertical = 6.dp),
+                                contentPadding = PaddingValues(horizontal = DETAIL_EDGE, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                             ) {
                                 items(curSeason.episodes, key = { "${it.season}_${it.episode}" }) { ep ->
@@ -381,10 +370,10 @@ fun DetailScreen(
                                 color = KwColors.TextPrimary,
                                 fontSize = 19.sp,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 48.dp),
+                                modifier = Modifier.padding(horizontal = DETAIL_EDGE),
                             )
                             LazyRow(
-                                contentPadding = PaddingValues(horizontal = 48.dp, vertical = 6.dp),
+                                contentPadding = PaddingValues(horizontal = DETAIL_EDGE, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                             ) {
                                 items(similar, key = { it.id }) { sim ->
@@ -405,15 +394,20 @@ fun DetailScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0xB8000000)),
+                        .background(Color(0xB8000000))
+                        // A touch beside the list must not reach the card below.
+                        .pointerInput(Unit) { detectTapGestures { bookmarkDialog = false } }
+                        .padding(16.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Column(
                         modifier = Modifier
                             .width(440.dp)
+                            .pointerInput(Unit) { detectTapGestures { } }
                             .clip(RoundedCornerShape(24.dp))
                             .background(KwColors.PanelDeep)
                             .border(1.dp, KwColors.HairlineStrong, RoundedCornerShape(24.dp))
+                            .verticalScroll(rememberScrollState())
                             .padding(24.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
@@ -471,6 +465,58 @@ fun DetailScreen(
     }
 }
 
+private val DETAIL_EDGE = if (PHONE) EDGE else 48.dp
+
+/** The phone's card starts with a wide picture and the way back over it. */
+@Composable
+private fun PhonePicture(url: String, onBack: () -> Unit) {
+    Box(Modifier.fillMaxWidth().height(220.dp)) {
+        AsyncImage(url, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to KwColors.Bg)))
+        Icon(
+            Icons.AutoMirrored.Rounded.ArrowBack,
+            contentDescription = "Назад",
+            tint = Color.White,
+            modifier = Modifier
+                .padding(12.dp)
+                .size(44.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color(0x99000000))
+                .clickable(onClick = onBack)
+                .padding(10.dp),
+        )
+    }
+}
+
+@Composable
+private fun About(d: DiscoverDetail) {
+    if (d.item.plot.isNotBlank()) {
+        Text(
+            text = d.item.plot,
+            color = Color(0xFFD5DFED),
+            fontSize = 14.5.sp,
+            lineHeight = 21.sp,
+            maxLines = if (PHONE) Int.MAX_VALUE else 4,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+
+    if (d.director.isNotBlank() || d.cast.isNotBlank()) {
+        val credits = buildString {
+            if (d.director.isNotBlank()) append("Режиссёр: ${d.director}")
+            if (d.director.isNotBlank() && d.cast.isNotBlank()) append("   ·   ")
+            if (d.cast.isNotBlank()) append("В ролях: ${d.cast}")
+        }
+        Text(
+            text = credits,
+            color = KwColors.TextMuted,
+            fontSize = 12.5.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
 @Composable
 private fun EpisodeCard(
     ep: DiscoverEpisode,
@@ -486,7 +532,7 @@ private fun EpisodeCard(
 
     Column(
         modifier = Modifier
-            .width(248.dp)
+            .width(if (PHONE) 220.dp else 248.dp)
             .scale(scale)
             .clip(RoundedCornerShape(16.dp))
             .background(if (focused) KwColors.CardHover else KwColors.Card)

@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import io.github.fenixuzb.kinowatch.tv.data.DiscoverItem
+import io.github.fenixuzb.kinowatch.tv.ui.POSTER_WIDTH
 import io.github.fenixuzb.kinowatch.tv.ui.theme.KwColors
 import java.util.Locale
 
@@ -190,7 +191,7 @@ fun TvPosterCard(
     imgUrl: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    width: Dp = 154.dp,
+    width: Dp = POSTER_WIDTH,
     onFocused: (() -> Unit)? = null,
 ) {
     var focused by remember { mutableStateOf(false) }

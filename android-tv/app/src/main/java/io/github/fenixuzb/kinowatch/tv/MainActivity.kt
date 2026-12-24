@@ -5,33 +5,33 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.withFrameNanos
 import io.github.fenixuzb.kinowatch.tv.ui.components.FocusMemory
 import io.github.fenixuzb.kinowatch.tv.ui.components.LocalFocusMemory
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,29 +46,10 @@ import io.github.fenixuzb.kinowatch.tv.data.DiscoverItem
 import io.github.fenixuzb.kinowatch.tv.data.TvChannel
 import io.github.fenixuzb.kinowatch.tv.player.PlayerActivity
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvActionButton
-import io.github.fenixuzb.kinowatch.tv.ui.components.TvTabPill
+import io.github.fenixuzb.kinowatch.tv.ui.*
 import io.github.fenixuzb.kinowatch.tv.ui.screens.*
 import io.github.fenixuzb.kinowatch.tv.ui.theme.KinoWatchTvTheme
 import io.github.fenixuzb.kinowatch.tv.ui.theme.KwColors
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-
-enum class TvNavTab(val label: String, val icon: ImageVector) {
-    MOVIES("Фильмы", Icons.Rounded.Movie),
-    SERIALS("Сериалы", Icons.Rounded.LiveTv),
-    PICK("Что посмотреть?", Icons.Rounded.Casino),
-    WATCHING("Я смотрю", Icons.Rounded.Visibility),
-    UHD_4K("4K", Icons.Rounded.HighQuality),
-    CARTOONS("Мультфильмы", Icons.Rounded.ChildCare),
-    ANIME("Аниме", Icons.Rounded.AutoAwesome),
-    DOCS("Док", Icons.Rounded.Public),
-    COLLECTIONS("Подборки", Icons.Rounded.CollectionsBookmark),
-    BOOKMARKS("Закладки", Icons.Rounded.Bookmark),
-    SEARCH("Поиск", Icons.Rounded.Search),
-    TV("Спорт-ТВ", Icons.Rounded.Tv),
-    SETTINGS("Настройки", Icons.Rounded.Settings),
-}
 
 class MainActivity : ComponentActivity() {
     // Pressed in the launcher's "Continue watching" row; waits for the core and the sign-in.
@@ -77,6 +58,12 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         takeLink(intent)
+    }
+
+    // Phones end the helper process in the background far more readily than a TV.
+    override fun onStart() {
+        super.onStart()
+        KinoWatchTvApp.instance.goCore.startAsync()
     }
 
     private fun takeLink(intent: Intent) {
@@ -100,6 +87,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (PHONE) enableEdgeToEdge()
         if (savedInstanceState == null) takeLink(intent)
 
         val app = KinoWatchTvApp.instance
@@ -221,23 +209,35 @@ private fun TvRootScreen(
         if (link != null && loggedIn && coreState is CoreState.Ready) onOpenLink(link)
     }
 
-    // Back button behavior on Android TV
-    BackHandler(enabled = detailStack.isNotEmpty() || activeTab != TvNavTab.MOVIES) {
-        if (detailStack.isNotEmpty()) {
-            detailStack.removeAt(detailStack.lastIndex)
-        } else if (activeTab != TvNavTab.MOVIES) {
-            activeTab = TvNavTab.MOVIES
+    // Back: the open card, then the first section, then out. A TV asks twice,
+    // because its remote sends Back by accident far too easily.
+    val activity = LocalActivity.current
+    var leaving by remember { mutableStateOf(false) }
+    if (leaving) {
+        LaunchedEffect(Unit) {
+            delay(2500)
+            leaving = false
+        }
+    }
+    val parent = if (PHONE) phoneParent(activeTab) else TvNavTab.MOVIES.takeIf { activeTab != it }
+    BackHandler(enabled = !PHONE || detailStack.isNotEmpty() || parent != null) {
+        when {
+            detailStack.isNotEmpty() -> detailStack.removeAt(detailStack.lastIndex)
+            parent != null -> activeTab = parent
+            leaving -> activity?.finish()
+            else -> leaving = true
         }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(KwColors.Bg),
+            .background(KwColors.Bg)
+            .then(if (PHONE) Modifier.safeDrawingPadding() else Modifier),
     ) {
         when (val st = coreState) {
             is CoreState.Starting -> {
-                CenterStatus("Запуск ядра KinoWatch TV…", showSpinner = true)
+                CenterStatus("Запуск ядра $APP_NAME…", showSpinner = true)
             }
             is CoreState.Error -> {
                 Column(
@@ -283,37 +283,84 @@ private fun TvRootScreen(
                             runCatching { returnTo?.requestFocus() }
                         }
                     }
-                    CompositionLocalProvider(LocalFocusMemory provides memory) {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            TvTopHeader(
-                                activeTab = activeTab,
-                                incognito = tvSettings.incognito,
-                                onSelectTab = { activeTab = it },
+                    val section: @Composable () -> Unit = {
+                        when (activeTab) {
+                            TvNavTab.MOVIES -> HomeScreen(app.api, HomeCategory.MOVIES, shelfCache, { open(it.id) }, onLaunchQuickItem)
+                            TvNavTab.SERIALS -> HomeScreen(app.api, HomeCategory.SERIALS, shelfCache, { open(it.id) }, onLaunchQuickItem)
+                            TvNavTab.UHD_4K -> HomeScreen(app.api, HomeCategory.UHD_4K, shelfCache, { open(it.id) }, onLaunchQuickItem)
+                            TvNavTab.CARTOONS -> HomeScreen(app.api, HomeCategory.CARTOONS, shelfCache, { open(it.id) }, onLaunchQuickItem)
+                            TvNavTab.ANIME -> HomeScreen(app.api, HomeCategory.ANIME, shelfCache, { open(it.id) }, onLaunchQuickItem)
+                            TvNavTab.DOCS -> HomeScreen(app.api, HomeCategory.DOCS, shelfCache, { open(it.id) }, onLaunchQuickItem)
+                            TvNavTab.WATCHING -> WatchingScreen(app.api, { open(it.id) }, onLaunchQuickItem)
+                            TvNavTab.PICK -> PickScreen(app.api, { open(it.id) })
+                            TvNavTab.COLLECTIONS -> CollectionsScreen(app.api, { open(it.id) })
+                            TvNavTab.BOOKMARKS -> BookmarksScreen(app.api, { open(it.id) })
+                            TvNavTab.SEARCH -> SearchScreen(app.api, { open(it.id) })
+                            TvNavTab.TV -> TvChannelsScreen(app.api, onLaunchLiveChannel)
+                            TvNavTab.SETTINGS -> SettingsScreen(
+                                api = app.api,
+                                prefs = app.prefs,
+                                onLoggedOut = {
+                                    loggedIn = false
+                                    shelfCache.clear()
+                                },
                             )
-                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                when (activeTab) {
-                                    TvNavTab.MOVIES -> HomeScreen(app.api, HomeCategory.MOVIES, shelfCache, { open(it.id) }, onLaunchQuickItem)
-                                    TvNavTab.SERIALS -> HomeScreen(app.api, HomeCategory.SERIALS, shelfCache, { open(it.id) }, onLaunchQuickItem)
-                                    TvNavTab.UHD_4K -> HomeScreen(app.api, HomeCategory.UHD_4K, shelfCache, { open(it.id) }, onLaunchQuickItem)
-                                    TvNavTab.CARTOONS -> HomeScreen(app.api, HomeCategory.CARTOONS, shelfCache, { open(it.id) }, onLaunchQuickItem)
-                                    TvNavTab.ANIME -> HomeScreen(app.api, HomeCategory.ANIME, shelfCache, { open(it.id) }, onLaunchQuickItem)
-                                    TvNavTab.DOCS -> HomeScreen(app.api, HomeCategory.DOCS, shelfCache, { open(it.id) }, onLaunchQuickItem)
-                                    TvNavTab.WATCHING -> WatchingScreen(app.api, { open(it.id) }, onLaunchQuickItem)
-                                    TvNavTab.PICK -> PickScreen(app.api, { open(it.id) })
-                                    TvNavTab.COLLECTIONS -> CollectionsScreen(app.api, { open(it.id) })
-                                    TvNavTab.BOOKMARKS -> BookmarksScreen(app.api, { open(it.id) })
-                                    TvNavTab.SEARCH -> SearchScreen(app.api, { open(it.id) })
-                                    TvNavTab.TV -> TvChannelsScreen(app.api, onLaunchLiveChannel)
-                                    TvNavTab.SETTINGS -> SettingsScreen(
-                                        api = app.api,
-                                        prefs = app.prefs,
-                                        onLoggedOut = {
-                                            loggedIn = false
-                                            shelfCache.clear()
-                                        },
-                                    )
-                                }
+                            TvNavTab.MORE -> Unit
+                        }
+                    }
+                    var menuOpen by remember { mutableStateOf(false) }
+                    val openMenu = {
+                        returnTo = memory.last
+                        menuOpen = true
+                    }
+                    CompositionLocalProvider(LocalFocusMemory provides memory) {
+                        if (PHONE) {
+                            PhoneShell(activeTab, tvSettings.incognito, { activeTab = it }, section)
+                        } else {
+                            val focus = LocalFocusManager.current
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    // The menu button of the remote, or left with nothing further left.
+                                    .onKeyEvent {
+                                        when {
+                                            it.type != KeyEventType.KeyDown || it.nativeKeyEvent.repeatCount > 0 -> false
+                                            it.key == Key.Menu -> {
+                                                openMenu()
+                                                true
+                                            }
+                                            it.key == Key.DirectionLeft -> {
+                                                if (!focus.moveFocus(FocusDirection.Left)) openMenu()
+                                                true
+                                            }
+                                            else -> false
+                                        }
+                                    },
+                            ) {
+                                TvTopHeader(activeTab, tvSettings.incognito, { activeTab = it }, openMenu)
+                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) { section() }
                             }
+                        }
+                    }
+                    if (menuOpen) {
+                        val close = { menuOpen = false }
+                        BackHandler(onBack = close)
+                        TvSideMenu(
+                            api = app.api,
+                            activeTab = activeTab,
+                            onSelect = {
+                                // The header gives the focus to a newly opened section itself.
+                                if (it != activeTab) returnTo = null
+                                activeTab = it
+                                close()
+                            },
+                            onClose = close,
+                        )
+                    }
+                    LaunchedEffect(menuOpen) {
+                        if (!menuOpen) {
+                            withFrameNanos { }
+                            runCatching { returnTo?.requestFocus() }
                         }
                     }
                     if (covered) {
@@ -321,6 +368,8 @@ private fun TvRootScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(KwColors.Bg)
+                                // Touches must not fall through to the lists below.
+                                .pointerInput(Unit) { detectTapGestures { } }
                                 .focusProperties { onExit = { cancelFocusChange() } }
                                 .focusGroup(),
                         ) {
@@ -336,97 +385,20 @@ private fun TvRootScreen(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun TvTopHeader(
-    activeTab: TvNavTab,
-    incognito: Boolean,
-    onSelectTab: (TvNavTab) -> Unit,
-) {
-    var clock by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) {
-        val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
-        while (true) {
-            clock = fmt.format(Date())
-            delay(15_000)
-        }
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(Color(0xDD080B11))
-            .padding(horizontal = 44.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        // Brand pill
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
+        if (leaving) {
+            Text(
+                "Нажмите «Назад» ещё раз, чтобы выйти",
+                color = KwColors.OnAccent,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
                 modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(KwColors.AccentSurface)
-                    .border(1.5.dp, KwColors.Accent, RoundedCornerShape(10.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
-            }
-            Spacer(Modifier.width(10.dp))
-            Column {
-                Text("KinoWatch", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
-                Text("TV", color = KwColors.AccentBright, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-            }
-        }
-
-        // Scrollable tabs, moved through with the D-pad. The open one takes the
-        // focus at launch and when Back returns to another tab.
-        val tabs = rememberLazyListState()
-        val openTab = remember { FocusRequester() }
-        LaunchedEffect(activeTab) {
-            if (tabs.layoutInfo.visibleItemsInfo.none { it.index == activeTab.ordinal }) {
-                tabs.scrollToItem(activeTab.ordinal)
-            }
-            withFrameNanos { }
-            runCatching { openTab.requestFocus() }
-        }
-        LazyRow(
-            state = tabs,
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            items(TvNavTab.entries, key = { it.name }) { tab ->
-                TvTabPill(
-                    label = tab.label,
-                    icon = tab.icon,
-                    selected = activeTab == tab,
-                    onClick = { onSelectTab(tab) },
-                    modifier = if (activeTab == tab) Modifier.focusRequester(openTab) else Modifier,
-                )
-            }
-        }
-
-        // Right cluster: Incognito badge + Live TV clock
-        if (incognito) {
-            Box(
-                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 40.dp)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0x33FFC56B))
-                    .border(1.dp, KwColors.Warning.copy(alpha = 0.6f), RoundedCornerShape(999.dp))
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-            ) {
-                Text("ИНКОГНИТО", color = KwColors.Warning, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-            }
+                    .background(Color(0xF2E8EEF7))
+                    .padding(horizontal = 24.dp, vertical = 13.dp),
+            )
         }
-        Text(
-            text = clock,
-            color = KwColors.TextPrimary,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold,
-        )
     }
 }
 

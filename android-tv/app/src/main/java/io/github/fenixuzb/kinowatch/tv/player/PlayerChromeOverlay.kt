@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -33,12 +34,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.fenixuzb.kinowatch.tv.data.DiscoverEpisode
 import io.github.fenixuzb.kinowatch.tv.data.SkipSegment
+import io.github.fenixuzb.kinowatch.tv.ui.PHONE
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvActionButton
 import io.github.fenixuzb.kinowatch.tv.ui.theme.KwColors
 import java.text.SimpleDateFormat
@@ -145,9 +148,28 @@ fun PlayerChromeOverlay(
     onCancelNext: () -> Unit,
     onResumeChoice: (Boolean) -> Unit,
     scrubPicture: (@Composable () -> Unit)?,
+    touch: TouchActions,
 ) {
     val shownMs = state.scrubMs ?: state.positionMs
+    // Where the cards of the lower right corner stand.
+    val cornerEnd = if (PHONE) 16.dp else 52.dp
+    val cornerBottom = when {
+        PHONE -> if (chromeVisible) 150.dp else 32.dp
+        else -> if (chromeVisible) 168.dp else 44.dp
+    }
     Box(modifier = Modifier.fillMaxSize()) {
+        if (PHONE) {
+            val now by rememberUpdatedState(touch)
+            Box(
+                Modifier.fillMaxSize().pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = { now.onTap() },
+                        onDoubleTap = { now.onJump(if (it.x < size.width / 2) -1 else 1) },
+                    )
+                },
+            )
+        }
+
         // Loading spinner
         if (state.isBuffering && state.error == null && state.askResumeSec == 0) {
             CircularProgressIndicator(
@@ -163,7 +185,7 @@ fun PlayerChromeOverlay(
                 horizontalAlignment = Alignment.End,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 28.dp, end = 48.dp)
+                    .then(if (PHONE) Modifier.safeDrawingPadding().padding(16.dp) else Modifier.padding(top = 28.dp, end = 48.dp))
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color(0x99070A10))
                     .border(1.dp, KwColors.Hairline, RoundedCornerShape(12.dp))
@@ -180,7 +202,8 @@ fun PlayerChromeOverlay(
         if (!state.centerOsd.isNullOrBlank()) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.Center)
+                    // A phone has its buttons in the middle.
+                    .then(if (PHONE) Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 76.dp) else Modifier.align(Alignment.Center))
                     .clip(RoundedCornerShape(16.dp))
                     .background(Color(0xCC070A10))
                     .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(16.dp))
@@ -202,7 +225,8 @@ fun PlayerChromeOverlay(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 52.dp, bottom = if (chromeVisible) 168.dp else 44.dp)
+                    .then(if (PHONE) Modifier.safeDrawingPadding() else Modifier)
+                    .padding(end = cornerEnd, bottom = cornerBottom)
                     .clip(RoundedCornerShape(999.dp))
                     .background(if (lit) Color(0xFFEEF4FF) else Color(0xCC0D121C))
                     .border(
@@ -235,7 +259,8 @@ fun PlayerChromeOverlay(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 52.dp, bottom = if (chromeVisible) 168.dp else 44.dp)
+                    .then(if (PHONE) Modifier.safeDrawingPadding() else Modifier)
+                    .padding(end = cornerEnd, bottom = cornerBottom)
                     .clip(RoundedCornerShape(999.dp))
                     .background(Color(0xCC0D121C))
                     .border(1.dp, Color(0x44FFFFFF), RoundedCornerShape(999.dp))
@@ -258,7 +283,8 @@ fun PlayerChromeOverlay(
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 52.dp, bottom = if (chromeVisible) 168.dp else 44.dp)
+                    .then(if (PHONE) Modifier.safeDrawingPadding() else Modifier)
+                    .padding(end = cornerEnd, bottom = cornerBottom)
                     .width(340.dp)
                     .clip(RoundedCornerShape(20.dp))
                     .background(KwColors.PanelDeep)
@@ -299,6 +325,10 @@ fun PlayerChromeOverlay(
             modifier = Modifier.fillMaxSize(),
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
+                if (PHONE) {
+                    PhoneBars(state, touch, onBack, onTogglePlay, onPrevEpisode, onNextEpisode, onOpenMenu, onCycleLeveler, scrubPicture)
+                    return@Box
+                }
                 // TOP BAR (kw_player_top)
                 Row(
                     modifier = Modifier
@@ -598,11 +628,12 @@ fun PlayerChromeOverlay(
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
+                        .padding(if (PHONE) 16.dp else 0.dp)
                         .width(460.dp)
                         .clip(RoundedCornerShape(24.dp))
                         .background(KwColors.PanelDeep)
                         .border(1.dp, KwColors.HairlineStrong, RoundedCornerShape(24.dp))
-                        .padding(30.dp),
+                        .padding(if (PHONE) 20.dp else 30.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     Text("Продолжить просмотр?", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
@@ -612,7 +643,10 @@ fun PlayerChromeOverlay(
                         fontSize = 15.sp,
                     )
                     Spacer(Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
                         TvActionButton(
                             text = "Продолжить с ${formatMs(state.askResumeSec * 1000L)}",
                             icon = Icons.Rounded.PlayArrow,
@@ -679,7 +713,7 @@ fun PlayerChromeOverlay(
 
 /** The time and the picture above the point the viewer is about to seek to. */
 @Composable
-private fun ScrubTip(ms: Long, durationMs: Long, ready: Boolean, picture: (@Composable () -> Unit)?) {
+internal fun ScrubTip(ms: Long, durationMs: Long, ready: Boolean, picture: (@Composable () -> Unit)?) {
     val at = if (durationMs > 0) (ms.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
     val width = if (picture != null) 232.dp else 84.dp
     BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
@@ -986,6 +1020,8 @@ private fun PlayerMenuModal(
     onCycleStopAfter: () -> Unit,
 ) {
     val firstFocus = remember(menu) { FocusRequester() }
+    val sheet = PHONE && isPortrait()
+    val menuInsets = if (sheet) WindowInsetsSides.Bottom else WindowInsetsSides.Vertical + WindowInsetsSides.End
     LaunchedEffect(menu) { runCatching { firstFocus.requestFocus() } }
 
     Box(
@@ -993,16 +1029,22 @@ private fun PlayerMenuModal(
             .fillMaxSize()
             .background(Color(0x99000000))
             .clickable(onClick = onDismiss),
-        contentAlignment = Alignment.CenterEnd,
+        contentAlignment = if (sheet) Alignment.BottomCenter else Alignment.CenterEnd,
     ) {
         Column(
             modifier = Modifier
-                .fillMaxHeight()
-                .width(400.dp)
+                .then(
+                    if (sheet) {
+                        Modifier.fillMaxWidth().fillMaxHeight(0.65f).clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                    } else {
+                        Modifier.fillMaxHeight().width(400.dp)
+                    },
+                )
                 .background(KwColors.PanelDeep)
                 .border(BorderStroke(1.dp, KwColors.HairlineStrong))
-                .clickable(enabled = false, onClick = {})
-                .padding(horizontal = 24.dp, vertical = 26.dp),
+                .pointerInput(Unit) { detectTapGestures { } } // a tap beside a row does not close it
+                .then(if (PHONE) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(menuInsets)) else Modifier)
+                .padding(horizontal = if (PHONE) 16.dp else 24.dp, vertical = if (PHONE) 18.dp else 26.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             val header = when (menu) {
@@ -1077,7 +1119,7 @@ private fun PlayerMenuModal(
                         }
                     }
                     Text("Размер субтитров", color = KwColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("sm" to "Мелкий", "md" to "Средний", "lg" to "Крупный").forEach { (k, lbl) ->
                             TvActionButton(lbl, active = state.subSize == k, onClick = { onSelectSubSize(k) })
                         }

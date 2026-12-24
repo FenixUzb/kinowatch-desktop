@@ -12,6 +12,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import io.github.fenixuzb.kinowatch.tv.BuildConfig
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -502,7 +503,7 @@ class KinoApi(
     )
 
     private companion object {
-        const val ROOM_NAME = "Телевизор"
+        val ROOM_NAME = if (BuildConfig.PHONE) "Телефон" else "Телевизор"
     }
 
     private fun parseStringList(arr: JSONArray?): List<String> {

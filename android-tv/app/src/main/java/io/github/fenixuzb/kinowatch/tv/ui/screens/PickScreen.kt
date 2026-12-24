@@ -21,6 +21,8 @@ import io.github.fenixuzb.kinowatch.tv.data.attempt
 import io.github.fenixuzb.kinowatch.tv.data.failureText
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvActionButton
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvPosterCard
+import io.github.fenixuzb.kinowatch.tv.ui.EDGE
+import io.github.fenixuzb.kinowatch.tv.ui.PHONE
 import io.github.fenixuzb.kinowatch.tv.ui.theme.KwColors
 
 private val TIMES = listOf(
@@ -75,7 +77,7 @@ fun PickScreen(api: KinoApi, onOpenDetail: (DiscoverItem) -> Unit) {
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 44.dp, vertical = 14.dp),
+        contentPadding = PaddingValues(horizontal = EDGE, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item { Question("Сколько есть времени?", TIMES, time) { time = it } }
@@ -86,10 +88,11 @@ fun PickScreen(api: KinoApi, onOpenDetail: (DiscoverItem) -> Unit) {
                     Text(error!!, color = KwColors.Error, fontSize = 15.sp)
                     TvActionButton("Повторить", icon = Icons.Rounded.Refresh, onClick = { round++ })
                 }
-                shown != null -> Row(
+                shown != null -> FlowRow(
                     modifier = Modifier.padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(20.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (PHONE) 12.dp else 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     shown!!.forEach { item ->
                         key(item.id) {
@@ -97,6 +100,7 @@ fun PickScreen(api: KinoApi, onOpenDetail: (DiscoverItem) -> Unit) {
                                 item = item,
                                 imgUrl = api.imgUrl(item.poster),
                                 onClick = { onOpenDetail(item) },
+                                width = if (PHONE) 100.dp else 154.dp,
                             )
                         }
                     }
@@ -122,7 +126,7 @@ fun PickScreen(api: KinoApi, onOpenDetail: (DiscoverItem) -> Unit) {
 private fun Question(title: String, options: List<Pair<String, String>>, value: String, onPick: (String) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             options.forEach { (key, label) ->
                 TvActionButton(label, active = value == key, onClick = { onPick(key) })
             }
