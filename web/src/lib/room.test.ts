@@ -41,7 +41,8 @@ it("does not echo what came from the room, only what the viewer did", async () =
   room.report({ ...now, paused: true, position: 100.4 }); // the same event once more
   expect(posts).toHaveLength(1);
   room.report({ ...now, paused: true, position: 600 });
-  expect(posts[posts.length - 1]).toMatchObject({ position: 600, paused: true });
+  await vi.waitFor(() => expect(posts[posts.length - 1]).toMatchObject({ position: 600, paused: true }));
+  expect(room.get().state?.position).toBe(600);
 });
 
 it("tells nobody anything after leaving", async () => {

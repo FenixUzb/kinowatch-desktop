@@ -508,9 +508,45 @@ fun SettingsScreen(
                         onClick = {
                             scope.launch {
                                 runCatching { api.kpLogout() }
+                                KinoWatchTvApp.instance.watchNext.clear()
                                 onLoggedOut()
                             }
                         },
+                    )
+                },
+            )
+        }
+
+        item { RemoteCard(api, prefs) }
+
+        // The launcher's "Continue watching" row
+        item {
+            SettingsCard(
+                title = "«Продолжить просмотр» на главном экране ТВ",
+                subtitle = "Начатый фильм или следующая серия в ряду лаунчера: запускается одним нажатием",
+                action = {
+                    TvActionButton(
+                        text = if (settings.launcherRow) "Включено" else "Выключено",
+                        active = settings.launcherRow,
+                        onClick = {
+                            prefs.update { it.copy(launcherRow = !it.launcherRow) }
+                            if (settings.launcherRow) KinoWatchTvApp.instance.run { appScope.launch { watchNext.clear() } }
+                        },
+                    )
+                },
+            )
+        }
+
+        // Pictures over the seek bar
+        item {
+            SettingsCard(
+                title = "Кадры при перемотке",
+                subtitle = "Показывает, куда вы перематываете. Выключите, если телевизор старый и видео дёргается",
+                action = {
+                    TvActionButton(
+                        text = if (settings.seekPreview) "Включено" else "Выключено",
+                        active = settings.seekPreview,
+                        onClick = { prefs.update { it.copy(seekPreview = !it.seekPreview) } },
                     )
                 },
             )
@@ -765,7 +801,7 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsCard(
+internal fun SettingsCard(
     title: String,
     subtitle: String,
     action: @Composable () -> Unit,

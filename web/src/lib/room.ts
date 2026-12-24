@@ -48,6 +48,8 @@ export class RoomClient {
   private snap = OUT;
   private at = 0; // when state.position was true
   private abort: AbortController | null = null;
+  private sending = false;
+  private queued: RoomNow | null = null;
   private readonly listeners = new Set<() => void>();
   readonly member = uid();
   player: OpenPlayer | null = null;
@@ -80,6 +82,8 @@ export class RoomClient {
     if (!this.snap.joined) return;
     this.abort?.abort();
     this.abort = null;
+    this.sending = false;
+    this.queued = null;
     void fetch(this.url(), { method: "DELETE", keepalive: true }).catch(() => {});
     this.snap = OUT;
     this.set({});
@@ -104,6 +108,7 @@ export class RoomClient {
 
   private take(next: RoomState) {
     const cur = this.snap.state;
+    if (this.sending && next.by === this.member) return; // older than what was just done here
     if (cur && next.rev < cur.rev) {
       // An answer overtaken by a newer one — unless the server has restarted.
       if (next.rev > 0) return;
@@ -137,12 +142,27 @@ export class RoomClient {
     // Known at once here, so that the next event is not reported again.
     this.at = performance.now();
     this.set({ state: { rev: s?.rev ?? 0, openRev: s?.openRev ?? 0, members: s?.members ?? [], ...now, by: this.member } });
-    const signal = this.abort?.signal;
-    fetch(this.url(), { method: "POST", signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(now) })
-      .then(async (res) => {
-        if (res.ok && !signal?.aborted) this.take(await res.json());
-      })
-      .catch(() => {});
+    this.queued = now;
+    if (!this.sending) void this.send(this.abort!.signal);
+  }
+
+  // One at a time and in order; of several quick actions only the last matters.
+  private async send(signal: AbortSignal) {
+    this.sending = true;
+    let answer: RoomState | null = null;
+    while (this.queued && !signal.aborted) {
+      const body = JSON.stringify(this.queued);
+      this.queued = null;
+      try {
+        const res = await fetch(this.url(), { method: "POST", signal, headers: { "Content-Type": "application/json" }, body });
+        answer = res.ok ? await res.json() : null;
+      } catch {
+        answer = null;
+      }
+    }
+    if (signal.aborted) return;
+    this.sending = false;
+    if (answer) this.take(answer);
   }
 }
 

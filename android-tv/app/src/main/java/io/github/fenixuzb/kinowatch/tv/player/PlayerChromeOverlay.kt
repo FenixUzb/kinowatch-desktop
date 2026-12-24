@@ -97,6 +97,9 @@ data class PlayerHudState(
     val stopAfter: Int = 0,
     val askResumeSec: Int = 0,
     val centerOsd: String? = null,
+    val scrubMs: Long? = null, // where the viewer is about to seek
+    val scrubFrame: Boolean = false, // its picture is there
+    val together: Int = 0, // people in the shared room
     val error: String? = null,
     val videoOptions: List<TrackOption> = emptyList(),
     val audioOptions: List<TrackOption> = emptyList(),
@@ -141,7 +144,9 @@ fun PlayerChromeOverlay(
     onSkipIntro: () -> Unit,
     onCancelNext: () -> Unit,
     onResumeChoice: (Boolean) -> Unit,
+    scrubPicture: (@Composable () -> Unit)?,
 ) {
+    val shownMs = state.scrubMs ?: state.positionMs
     Box(modifier = Modifier.fillMaxSize()) {
         // Loading spinner
         if (state.isBuffering && state.error == null && state.askResumeSec == 0) {
@@ -410,6 +415,10 @@ fun PlayerChromeOverlay(
                                     fontSize = 11.5.sp,
                                 )
                             }
+                            if (state.together > 1) {
+                                Spacer(Modifier.height(4.dp))
+                                Text("Вместе · ${state.together}", color = KwColors.AccentBright, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
@@ -428,9 +437,10 @@ fun PlayerChromeOverlay(
                         )
                         .padding(start = 52.dp, end = 52.dp, top = 64.dp, bottom = 26.dp),
                 ) {
+                    state.scrubMs?.let { ScrubTip(it, state.durationMs, state.scrubFrame, scrubPicture) }
                     // 1. Clean White Cinema Seek Bar (D-Pad ←/→ scrubs ±15s!)
                     TvSeekBar(
-                        positionMs = state.positionMs,
+                        positionMs = shownMs,
                         durationMs = state.durationMs,
                         bufferedMs = state.bufferedMs,
                         introSeg = state.introSeg,
@@ -447,12 +457,12 @@ fun PlayerChromeOverlay(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = formatMs(state.positionMs),
+                            text = formatMs(shownMs),
                             color = Color(0xE6FFFFFF),
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Medium,
                         )
-                        val rem = max(0L, state.durationMs - state.positionMs)
+                        val rem = max(0L, state.durationMs - shownMs)
                         Text(
                             text = if (state.durationMs > 0) "-${formatMs(rem)}" else "",
                             color = Color(0xE6FFFFFF),
@@ -516,7 +526,7 @@ fun PlayerChromeOverlay(
                                 )
                             }
                             PlayerRoundKey(
-                                icon = Icons.Rounded.Replay10,
+                                icon = Icons.Rounded.FastRewind,
                                 onClick = { onSeekBy(-15_000L) },
                                 onFocused = onInteract,
                             )
@@ -527,7 +537,7 @@ fun PlayerChromeOverlay(
                                 onFocused = onInteract,
                             )
                             PlayerRoundKey(
-                                icon = Icons.Rounded.Forward10,
+                                icon = Icons.Rounded.FastForward,
                                 onClick = { onSeekBy(15_000L) },
                                 onFocused = onInteract,
                             )
@@ -663,6 +673,36 @@ fun PlayerChromeOverlay(
                 onSelectEpisode = { onSelectEpisode(it); onOpenMenu(PlayerMenu.NONE) },
                 onCycleStopAfter = onCycleStopAfter,
             )
+        }
+    }
+}
+
+/** The time and the picture above the point the viewer is about to seek to. */
+@Composable
+private fun ScrubTip(ms: Long, durationMs: Long, ready: Boolean, picture: (@Composable () -> Unit)?) {
+    val at = if (durationMs > 0) (ms.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+    val width = if (picture != null) 232.dp else 84.dp
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        Column(
+            modifier = Modifier
+                .offset(x = (maxWidth * at - width / 2).coerceIn(0.dp, maxWidth - width))
+                .width(width)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0xF0101722))
+                .padding(4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (picture != null) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().height(126.dp).clip(RoundedCornerShape(9.dp)).background(Color.Black),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    picture()
+                    // Until the first picture is decoded.
+                    if (!ready) Box(Modifier.fillMaxSize().background(Color(0xFF141A25)))
+                }
+            }
+            Text(formatMs(ms), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 3.dp))
         }
     }
 }

@@ -1,13 +1,20 @@
 package io.github.fenixuzb.kinowatch.tv.data
 
+import io.github.fenixuzb.kinowatch.tv.core.RoomState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Dispatcher
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.net.URLEncoder
 
 class KinoApi(
@@ -55,6 +62,93 @@ class KinoApi(
             if (body.isBlank()) JSONObject() else JSONObject(body)
         }
     }
+
+    // Long polls have connections of their own, so that they take none from the
+    // posters, and end at once when their caller is cancelled.
+    private val polls by lazy { http.newBuilder().dispatcher(Dispatcher()).build() }
+
+    private suspend fun pollJson(path: String): JSONObject {
+        val call = polls.newCall(Request.Builder().url("${baseUrl()}$path").get().build())
+        return suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) = cont.resumeWith(Result.failure(e))
+                override fun onResponse(call: Call, response: Response) = cont.resumeWith(
+                    runCatching {
+                        response.use {
+                            check(it.isSuccessful) { "HTTP ${it.code}" }
+                            JSONObject(it.body?.string().orEmpty())
+                        }
+                    },
+                )
+            })
+        }
+    }
+
+    /** Opens or closes the phone remote to the home network; null = it did not open. */
+    suspend fun setRemoteAccess(enabled: Boolean): RemoteAccess? {
+        val o = postJson("/api/remote/access", JSONObject().put("enabled", enabled))
+        return if (o.optBoolean("enabled")) RemoteAccess(o.optInt("port"), o.optString("path")) else null
+    }
+
+    suspend fun remoteCode(): String = postJson("/api/remote/code").optString("code")
+
+    suspend fun remotePoll(after: Long): Pair<List<RemoteCommand>, Long> {
+        val o = pollJson("/api/remote/poll?after=$after&wait=20")
+        val arr = o.optJSONArray("commands") ?: JSONArray()
+        val commands = List(arr.length()) { i ->
+            val c = arr.getJSONObject(i)
+            RemoteCommand(
+                type = c.optString("type"),
+                id = c.optString("id"),
+                season = c.optInt("season"),
+                episode = c.optInt("episode"),
+                position = c.optDouble("position", 0.0),
+                value = c.optString("value"),
+            )
+        }
+        return commands to o.optLong("seq")
+    }
+
+    suspend fun remoteReport(player: JSONObject) {
+        postJson("/api/remote/state", player)
+    }
+
+    suspend fun roomPoll(member: String, since: Long): RoomState =
+        parseRoom(pollJson("/api/room?member=$member&name=${enc(ROOM_NAME)}&since=$since&wait=20"))
+
+    suspend fun roomReport(member: String, s: RoomState): RoomState = parseRoom(
+        postJson(
+            "/api/room?member=$member&name=${enc(ROOM_NAME)}",
+            JSONObject().put("id", s.id).put("season", s.season).put("episode", s.episode)
+                .put("title", s.title).put("type", s.type).put("paused", s.paused)
+                .put("position", s.position).put("rate", s.rate),
+        ),
+    )
+
+    suspend fun roomLeave(member: String) {
+        withContext(Dispatchers.IO) {
+            http.newCall(Request.Builder().url("${baseUrl()}/api/room?member=$member").delete().build()).execute().close()
+        }
+    }
+
+    private fun parseRoom(o: JSONObject) = RoomState(
+        rev = o.optLong("rev"),
+        openRev = o.optLong("openRev"),
+        by = o.optString("by"),
+        members = o.optJSONArray("members")?.length() ?: 0,
+        id = o.optString("id"),
+        season = o.optInt("season"),
+        episode = o.optInt("episode"),
+        title = o.optString("title"),
+        type = o.optString("type"),
+        paused = o.optBoolean("paused"),
+        position = o.optDouble("position", 0.0),
+        rate = o.optDouble("rate", 1.0).takeIf { it > 0 } ?: 1.0,
+    )
+
+    suspend fun pick(time: String, mood: String, skip: List<String>): List<DiscoverItem> =
+        parseItems(getJson("/api/discover/pick?time=$time&mood=$mood&skip=${skip.joinToString(",")}").optJSONArray("items"))
 
     suspend fun kpStatus(): KpStatus = parseKpStatus(getJson("/api/kp/status"))
     suspend fun kpLogin(): KpStatus = parseKpStatus(postJson("/api/kp/login"))
@@ -406,6 +500,10 @@ class KinoApi(
         episode = o.optInt("episode", 0),
         inWatchlist = o.optBoolean("inWatchlist", false),
     )
+
+    private companion object {
+        const val ROOM_NAME = "Телевизор"
+    }
 
     private fun parseStringList(arr: JSONArray?): List<String> {
         if (arr == null) return emptyList()

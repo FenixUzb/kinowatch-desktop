@@ -17,7 +17,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import io.github.fenixuzb.kinowatch.tv.core.GoCoreManager
+import io.github.fenixuzb.kinowatch.tv.core.RemoteLink
 import io.github.fenixuzb.kinowatch.tv.core.TvPrefs
+import io.github.fenixuzb.kinowatch.tv.core.WatchNext
 import io.github.fenixuzb.kinowatch.tv.data.KinoApi
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -30,6 +32,9 @@ class KinoWatchTvApp : Application(), SingletonImageLoader.Factory {
         private set
     lateinit var api: KinoApi
         private set
+    lateinit var remote: RemoteLink
+        private set
+    val watchNext by lazy { WatchNext(this) }
 
     val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -64,6 +69,8 @@ class KinoWatchTvApp : Application(), SingletonImageLoader.Factory {
         goCore = GoCoreManager(this, httpClient)
         api = KinoApi(httpClient) { goCore.currentBaseUrl() }
         goCore.startAsync()
+        remote = RemoteLink(this)
+        remote.start()
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =

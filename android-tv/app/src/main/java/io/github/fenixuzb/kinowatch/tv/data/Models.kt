@@ -146,3 +146,15 @@ data class RamStats(
     val apiMaxBytes: Long,
     val activeMirror: String,
 )
+
+/** One press on the phone remote, see internal/gui/remote.go. */
+data class RemoteCommand(
+    val type: String,
+    val id: String = "",
+    val season: Int = 0,
+    val episode: Int = 0,
+    val position: Double = 0.0,
+    val value: String = "",
+)
+
+data class RemoteAccess(val port: Int, val path: String)

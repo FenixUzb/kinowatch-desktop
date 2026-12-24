@@ -78,12 +78,17 @@ func (m *room) touchLocked(id, name string) {
 	for k, p := range m.members {
 		if time.Since(p.seen) > roomMemberTTL {
 			delete(m.members, k)
+			m.st.Rev++
 		}
 	}
 	if len(m.members) == 0 { // an abandoned film must not greet the next visitor
 		m.st = roomState{Rev: m.st.Rev, OpenRev: m.st.OpenRev}
 	}
 	if id != "" {
+		if _, known := m.members[id]; !known { // the others see who came
+			m.st.Rev++
+			m.changedLocked()
+		}
 		m.members[id] = roomMember{name: name, seen: time.Now()}
 	}
 }
@@ -108,7 +113,10 @@ func (m *room) set(member, name string, in roomState) roomView {
 func (m *room) leave(member string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	delete(m.members, member)
+	if _, known := m.members[member]; known {
+		delete(m.members, member)
+		m.st.Rev++
+	}
 	m.touchLocked("", "")
 	m.changedLocked()
 }

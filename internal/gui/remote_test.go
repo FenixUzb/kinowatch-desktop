@@ -129,8 +129,12 @@ func TestDeviceAddrStaysAtHome(t *testing.T) {
 func TestRoomKeepsEveryoneAtTheSameSecond(t *testing.T) {
 	m := newRoom()
 	first := m.set("aaaa", "ПК", roomState{ID: "42", Season: 1, Episode: 1, Position: 100, Rate: 1})
+	joined := m.wait(context.Background(), "bbbb", "ТВ", first.Rev, 5*time.Second)
+	if len(joined.Members) != 2 || joined.Rev == first.Rev {
+		t.Fatalf("nobody noticed the guest: %+v", joined)
+	}
 	got := make(chan roomView, 1)
-	go func() { got <- m.wait(context.Background(), "bbbb", "ТВ", first.Rev, 5*time.Second) }()
+	go func() { got <- m.wait(context.Background(), "bbbb", "ТВ", joined.Rev, 5*time.Second) }()
 	time.Sleep(60 * time.Millisecond)
 	m.set("aaaa", "ПК", roomState{ID: "42", Season: 1, Episode: 1, Position: 300, Paused: true, Rate: 1})
 	v := <-got
