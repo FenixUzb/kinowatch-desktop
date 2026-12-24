@@ -1,39 +1,54 @@
 package io.github.fenixuzb.kinowatch.tv.ui.theme
 
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.sp
 
+/** Neutral dark glass; the only colour comes from the artwork on the screen (see Ambient). */
 object KwColors {
-    val Bg = Color(0xFF06080C)
-    val BgRaised = Color(0xFF0D1016)
-    val Panel = Color(0xCC10141C)
-    val PanelDeep = Color(0xEE0A0E16)
-    val Card = Color(0xFF141B27)
-    val CardHover = Color(0xFF1A2538)
-    val Accent = Color(0xFF7FBCFF)
-    val AccentBright = Color(0xFF9CD0FF)
-    val AccentGlow = Color(0xFF5AA8FF)
-    val AccentSurface = Color(0x66183A66)
-    val OnAccent = Color(0xFF07101C)
-    val TextPrimary = Color(0xFFF2F5FA)
-    val TextSecondary = Color(0xFFA2B0C4)
-    val TextMuted = Color(0xFF73829A)
+    val Bg = Color(0xFF07080A)
+    val BgRaised = Color(0xFF0F1114)
+    val PanelDeep = Color(0xF2121317)
+    val Card = Color(0xFF17191D)
+    val CardHover = Color(0xFF26292F)
+    val Neutral = Color(0xFFE3E6EB)
+
+    var Accent by mutableStateOf(Neutral)
+    val AccentBright get() = lerp(Accent, Color.White, 0.35f)
+    val AccentGlow get() = Accent
+    val OnAccent get() = if (Accent.luminance() > 0.3f) Color(0xFF101114) else Color.White
+
+    val Glass = Color(0x14FFFFFF)
+    val GlassFocus = Color(0x3DFFFFFF)
+    val AccentSurface = GlassFocus
+    val Edge = Color(0xE6FFFFFF)
+
+    val TextPrimary = Color(0xFFF1F3F6)
+    val TextSecondary = Color(0xFFB4B8C0)
+    val TextMuted = Color(0xFF868B95)
     val Hairline = Color(0x22FFFFFF)
-    val HairlineStrong = Color(0x44FFFFFF)
+    val HairlineStrong = Color(0x40FFFFFF)
     val Success = Color(0xFF7BD88F)
     val Warning = Color(0xFFFFC56B)
-    val Error = Color(0xFFFF7A7A)
+    val Error = Color(0xFFFF5F63)
     val Gold = Color(0xFFF4C562)
     val KpOrange = Color(0xFFFF7A29)
     val ImdbYellow = Color(0xFFF5C518)
 }
 
 private val DarkScheme = darkColorScheme(
-    primary = KwColors.Accent,
-    onPrimary = KwColors.OnAccent,
-    secondary = KwColors.AccentBright,
+    primary = KwColors.Neutral,
+    onPrimary = Color(0xFF101114),
+    secondary = KwColors.Neutral,
     background = KwColors.Bg,
     onBackground = KwColors.TextPrimary,
     surface = KwColors.BgRaised,
@@ -47,6 +62,7 @@ private val DarkScheme = darkColorScheme(
 fun KinoWatchTvTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = DarkScheme,
-        content = content,
+        // Material's body text is set wide apart; on a TV that reads as loose.
+        content = { ProvideTextStyle(LocalTextStyle.current.copy(letterSpacing = 0.1.sp), content) },
     )
 }

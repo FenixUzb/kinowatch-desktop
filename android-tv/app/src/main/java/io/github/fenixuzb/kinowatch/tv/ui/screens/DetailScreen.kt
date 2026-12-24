@@ -1,8 +1,7 @@
 package io.github.fenixuzb.kinowatch.tv.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,7 +24,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -43,9 +42,11 @@ import kotlinx.coroutines.launch
 import io.github.fenixuzb.kinowatch.tv.data.*
 import io.github.fenixuzb.kinowatch.tv.KinoWatchTvApp
 import kotlin.coroutines.cancellation.CancellationException
+import io.github.fenixuzb.kinowatch.tv.ui.components.Ambient
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvActionButton
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvPosterCard
-import io.github.fenixuzb.kinowatch.tv.ui.components.TvRatingRow
+import io.github.fenixuzb.kinowatch.tv.ui.components.lifted
+import io.github.fenixuzb.kinowatch.tv.ui.components.spotlight
 import io.github.fenixuzb.kinowatch.tv.ui.EDGE
 import io.github.fenixuzb.kinowatch.tv.ui.PHONE
 import io.github.fenixuzb.kinowatch.tv.ui.theme.KwColors
@@ -72,6 +73,7 @@ fun DetailScreen(
     var statusToast by remember(itemId) { mutableStateOf<String?>(null) }
 
     val watchFocus = remember { FocusRequester() }
+    val list = remember(itemId) { LazyListState() }
 
     BackHandler {
         if (bookmarkDialog) bookmarkDialog = false else onBack()
@@ -114,6 +116,7 @@ fun DetailScreen(
     }
 
     LaunchedEffect(detail?.item?.id) {
+        detail?.item?.let { Ambient.show(api.imgUrl(it.widePoster.ifBlank { it.poster })) }
         if (detail != null) {
             runCatching { watchFocus.requestFocus() }
         }
@@ -126,26 +129,7 @@ fun DetailScreen(
     ) {
         val d = detail
         if (d != null) {
-            // Full-bleed darkened cinema backdrop
-            val bgImg = d.item.widePoster.ifBlank { d.item.poster }
-            AsyncImage(
-                model = api.imgUrl(bgImg),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                alpha = 0.28f,
-                modifier = Modifier.fillMaxSize(),
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to Color(0xAA06080C),
-                            0.55f to Color(0xE806080C),
-                            1.0f to KwColors.Bg,
-                        ),
-                    ),
-            )
+            TitleBackdrop(api.imgUrl(d.item.widePoster.ifBlank { d.item.poster }), list)
         }
 
         if (loading && d == null) {
@@ -172,9 +156,15 @@ fun DetailScreen(
                 else -> "Смотреть"
             }
 
+            // The remote scrolls by whole sections here; the rows inside keep the TV's way.
+            val inRows = LocalBringIntoViewSpec.current
+            val row: @Composable (@Composable () -> Unit) -> Unit = { content ->
+                CompositionLocalProvider(LocalBringIntoViewSpec provides inRows, content)
+            }
+            CompositionLocalProvider(LocalBringIntoViewSpec provides if (PHONE) inRows else JustEnough) {
             LazyColumn(
+                state = list,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = if (PHONE) 0.dp else 28.dp, bottom = 52.dp),
                 verticalArrangement = Arrangement.spacedBy(26.dp),
             ) {
                 // Header + Hero Card
@@ -182,87 +172,28 @@ fun DetailScreen(
                     if (PHONE) PhonePicture(api.imgUrl(d.item.widePoster.ifBlank { d.item.poster }), onBack)
                     Row(
                         modifier = Modifier
+                            .then(if (PHONE) Modifier else Modifier.fillParentMaxHeight())
                             .fillMaxWidth()
                             .padding(horizontal = DETAIL_EDGE)
-                            .padding(top = if (PHONE) 14.dp else 0.dp),
-                        horizontalArrangement = Arrangement.spacedBy(32.dp),
-                        verticalAlignment = Alignment.Top,
+                            .padding(top = 14.dp, bottom = if (PHONE) 0.dp else 22.dp)
+                            // Back to the buttons means back to the whole picture.
+                            .onFocusChanged { if (it.hasFocus && !PHONE) scope.launch { list.animateScrollToItem(0) } },
+                        horizontalArrangement = Arrangement.spacedBy(48.dp),
+                        verticalAlignment = Alignment.Bottom,
                     ) {
-                        // Crisp 2:3 poster
-                        if (!PHONE) AsyncImage(
-                            model = api.imgUrl(d.item.poster),
-                            contentDescription = d.item.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .width(196.dp)
-                                .height(294.dp)
-                                .clip(RoundedCornerShape(18.dp))
-                                .border(1.dp, KwColors.HairlineStrong, RoundedCornerShape(18.dp)),
-                        )
-
                         Column(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            // Top meta line
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                                itemVerticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (d.item.year > 0) {
-                                    MetaPill(d.item.year.toString())
-                                }
-                                if (d.durationMin > 0) {
-                                    MetaPill("${d.durationMin} мин")
-                                }
-                                if (d.qualities.any { it.contains("2160") || it.contains("4K", true) } || d.item.quality >= 2160) {
-                                    MetaPill("4K HDR", accent = true)
-                                } else if (d.qualities.isNotEmpty()) {
-                                    MetaPill(d.qualities.first())
-                                }
-                                if (d.countries.isNotEmpty()) {
-                                    Text(d.countries.take(2).joinToString(", "), color = KwColors.TextSecondary, fontSize = 13.sp)
-                                }
+                            if (PHONE) {
+                                TitleFacts(d)
+                                TitleName(d, 24.sp)
+                                TitleRatings(d)
+                            } else {
+                                TitleName(d, 38.sp)
+                                FactLine(d)
+                                Spacer(Modifier.height(6.dp))
                             }
-
-                            Text(
-                                text = d.item.title,
-                                color = Color.White,
-                                fontSize = if (PHONE) 24.sp else 34.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                maxLines = if (PHONE) 3 else 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-
-                            if (d.item.originalTitle.isNotBlank()) {
-                                Text(
-                                    text = d.item.originalTitle,
-                                    color = KwColors.TextSecondary,
-                                    fontSize = 15.sp,
-                                )
-                            }
-
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                                itemVerticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                TvRatingRow(item = d.item)
-                                if (d.item.genres.isNotEmpty()) {
-                                    Text(
-                                        text = d.item.genres.take(4).joinToString(" · "),
-                                        color = KwColors.TextSecondary,
-                                        fontSize = 13.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-
-                            if (!PHONE) About(d)
-
-                            Spacer(Modifier.height(6.dp))
 
                             // Action Row (Watch gets initial D-Pad focus!)
                             FlowRow(
@@ -283,6 +214,7 @@ fun DetailScreen(
                                     text = if (memberIds.isNotEmpty()) "В закладках (${memberIds.size})" else "Закладки",
                                     icon = if (memberIds.isNotEmpty()) Icons.Rounded.BookmarkAdded else Icons.Rounded.BookmarkBorder,
                                     active = memberIds.isNotEmpty(),
+                                    quiet = !PHONE,
                                     onClick = { bookmarkDialog = true },
                                 )
                                 if (d.seasons.isNotEmpty()) {
@@ -290,6 +222,7 @@ fun DetailScreen(
                                         text = if (inWatchlist) "Я смотрю ✓" else "Я смотрю",
                                         icon = if (inWatchlist) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsNone,
                                         active = inWatchlist,
+                                        quiet = !PHONE,
                                         onClick = {
                                             scope.launch {
                                                 runCatching { api.toggleWatchlist(d.item.id) }
@@ -305,6 +238,7 @@ fun DetailScreen(
                                     text = if (liked) "Нравится ✓" else "Оценить",
                                     icon = Icons.Rounded.ThumbUp,
                                     active = liked,
+                                    quiet = !PHONE,
                                     onClick = {
                                         scope.launch {
                                             runCatching { api.voteItem(d.item.id, 1) }
@@ -315,23 +249,23 @@ fun DetailScreen(
                                         }
                                     },
                                 )
-                                if (!PHONE) TvActionButton(
-                                    text = "Назад",
-                                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    onClick = onBack,
-                                )
+                            }
+                            if (!PHONE) {
+                                Spacer(Modifier.height(4.dp))
+                                TitleRatings(d)
                             }
                             // On a phone the buttons come first, under the thumb.
-                            if (PHONE) About(d)
+                            About(d)
                         }
+                        if (!PHONE) TitlePoster(d, api.imgUrl(d.item.poster), hasMore = d.seasons.isNotEmpty() || similar.isNotEmpty())
                     }
                 }
 
                 // Seasons & Episodes Shelf (for Serials / Anime / Docuserials)
                 if (d.seasons.isNotEmpty()) {
                     item(key = "seasons_tabs") {
-                        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            LazyRow(
+                        WholeSection(14.dp) {
+                            row { LazyRow(
                                 contentPadding = PaddingValues(horizontal = DETAIL_EDGE),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
@@ -342,11 +276,11 @@ fun DetailScreen(
                                         onClick = { selectedSeason = s.number },
                                     )
                                 }
-                            }
+                            } }
 
                             val curSeason = d.seasons.find { it.number == selectedSeason } ?: d.seasons.first()
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = DETAIL_EDGE, vertical = 6.dp),
+                            row { LazyRow(
+                                contentPadding = PaddingValues(horizontal = DETAIL_EDGE, vertical = 10.dp),
                                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                             ) {
                                 items(curSeason.episodes, key = { "${it.season}_${it.episode}" }) { ep ->
@@ -356,15 +290,17 @@ fun DetailScreen(
                                         onClick = { onPlay(d, ep.season, ep.episode) },
                                     )
                                 }
-                            }
+                            } }
                         }
                     }
                 }
 
+                if (!PHONE && (d.director.isNotBlank() || d.cast.isNotBlank())) item(key = "people") { People(d) }
+
                 // Similar Titles Shelf
                 if (similar.isNotEmpty()) {
                     item(key = "similar_shelf") {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        WholeSection(12.dp) {
                             Text(
                                 text = "Похожие фильмы и сериалы",
                                 color = KwColors.TextPrimary,
@@ -372,8 +308,8 @@ fun DetailScreen(
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = DETAIL_EDGE),
                             )
-                            LazyRow(
-                                contentPadding = PaddingValues(horizontal = DETAIL_EDGE, vertical = 6.dp),
+                            row { LazyRow(
+                                contentPadding = PaddingValues(horizontal = DETAIL_EDGE, vertical = 10.dp),
                                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                             ) {
                                 items(similar, key = { it.id }) { sim ->
@@ -383,10 +319,12 @@ fun DetailScreen(
                                         onClick = { onOpenItem(sim) },
                                     )
                                 }
-                            }
+                            } }
                         }
                     }
                 }
+                item(key = "end") { Spacer(Modifier.height(14.dp)) }
+            }
             }
 
             // Bookmark folder picker
@@ -465,7 +403,7 @@ fun DetailScreen(
     }
 }
 
-private val DETAIL_EDGE = if (PHONE) EDGE else 48.dp
+private val DETAIL_EDGE = if (PHONE) EDGE else 56.dp
 
 /** The phone's card starts with a wide picture and the way back over it. */
 @Composable
@@ -493,15 +431,15 @@ private fun About(d: DiscoverDetail) {
     if (d.item.plot.isNotBlank()) {
         Text(
             text = d.item.plot,
-            color = Color(0xFFD5DFED),
+            color = Color(0xFFD9DCE2),
             fontSize = 14.5.sp,
             lineHeight = 21.sp,
-            maxLines = if (PHONE) Int.MAX_VALUE else 4,
+            maxLines = if (PHONE) Int.MAX_VALUE else 3,
             overflow = TextOverflow.Ellipsis,
         )
     }
 
-    if (d.director.isNotBlank() || d.cast.isNotBlank()) {
+    if (PHONE && (d.director.isNotBlank() || d.cast.isNotBlank())) {
         val credits = buildString {
             if (d.director.isNotBlank()) append("Режиссёр: ${d.director}")
             if (d.director.isNotBlank() && d.cast.isNotBlank()) append("   ·   ")
@@ -524,23 +462,14 @@ private fun EpisodeCard(
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (focused) 1.06f else 1f,
-        animationSpec = tween(140),
-        label = "epScale",
-    )
-
+    val shape = RoundedCornerShape(18.dp)
     Column(
         modifier = Modifier
             .width(if (PHONE) 220.dp else 248.dp)
-            .scale(scale)
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (focused) KwColors.CardHover else KwColors.Card)
-            .border(
-                width = if (focused) 2.5.dp else 1.dp,
-                color = if (focused) KwColors.Accent else KwColors.Hairline,
-                shape = RoundedCornerShape(16.dp),
-            )
+            .lifted(focused, 1.05f)
+            .spotlight(focused, shape)
+            .clip(shape)
+            .background(if (focused) KwColors.CardHover else Color(0xD917191D))
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick),
     ) {
@@ -619,27 +548,5 @@ private fun EpisodeCard(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun MetaPill(text: String, accent: Boolean = false) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (accent) KwColors.AccentSurface else Color(0x1EFFFFFF))
-            .border(
-                1.dp,
-                if (accent) KwColors.Accent.copy(alpha = 0.7f) else KwColors.Hairline,
-                RoundedCornerShape(8.dp),
-            )
-            .padding(horizontal = 9.dp, vertical = 3.dp),
-    ) {
-        Text(
-            text = text,
-            color = if (accent) KwColors.AccentBright else Color.White,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-        )
     }
 }

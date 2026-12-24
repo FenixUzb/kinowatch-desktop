@@ -128,6 +128,9 @@ type Item struct {
 	WatchedAt   int64  `json:"-"`
 	HistSeason  int    `json:"-"`
 	HistEpisode int    `json:"-"`
+	// Where the watching stopped, and the length of that film or episode, seconds.
+	HistTime     int `json:"-"`
+	HistDuration int `json:"-"`
 }
 
 // Duration carries the average/total runtime in seconds. The API may report

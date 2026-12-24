@@ -178,7 +178,7 @@ private fun PickDialog(title: String, options: List<Pair<String, String>>, value
                 .fillMaxWidth()
                 .heightIn(max = 460.dp)
                 .clip(RoundedCornerShape(24.dp))
-                .background(Color(0xFF10151E))
+                .background(Color(0xFF15161A))
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {

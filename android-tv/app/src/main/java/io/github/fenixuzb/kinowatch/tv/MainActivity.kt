@@ -17,7 +17,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.withFrameNanos
+import io.github.fenixuzb.kinowatch.tv.ui.components.Ambient
+import io.github.fenixuzb.kinowatch.tv.ui.components.AmbientLight
 import io.github.fenixuzb.kinowatch.tv.ui.components.FocusMemory
+import io.github.fenixuzb.kinowatch.tv.ui.components.frosted
 import io.github.fenixuzb.kinowatch.tv.ui.components.LocalFocusMemory
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -31,6 +34,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -235,6 +242,8 @@ private fun TvRootScreen(
             .background(KwColors.Bg)
             .then(if (PHONE) Modifier.safeDrawingPadding() else Modifier),
     ) {
+        val framed = !PHONE && loggedIn && coreState is CoreState.Ready
+        if (!framed) AmbientLight()
         when (val st = coreState) {
             is CoreState.Starting -> {
                 CenterStatus("Запуск ядра $APP_NAME…", showSpinner = true)
@@ -283,16 +292,28 @@ private fun TvRootScreen(
                             runCatching { returnTo?.requestFocus() }
                         }
                     }
+                    val frame = remember { HeaderFrame() }
+                    LaunchedEffect(activeTab) {
+                        frame.lift = 0f
+                        // The other sections light up from the poster in focus.
+                        if (activeTab !in SHELVES) Ambient.show(null)
+                    }
+                    val watchEpoch by app.watchEpoch.collectAsState()
+                    var news by remember { mutableStateOf(false) }
+                    LaunchedEffect(watchEpoch) {
+                        if (!PHONE) attempt { app.api.discoverWatching(true, "serials", 1) }
+                            .onSuccess { page -> news = page.items.any { it.newCount > 0 } }
+                    }
                     val section: @Composable () -> Unit = {
                         when (activeTab) {
-                            TvNavTab.MOVIES -> HomeScreen(app.api, HomeCategory.MOVIES, shelfCache, { open(it.id) }, onLaunchQuickItem)
-                            TvNavTab.SERIALS -> HomeScreen(app.api, HomeCategory.SERIALS, shelfCache, { open(it.id) }, onLaunchQuickItem)
-                            TvNavTab.UHD_4K -> HomeScreen(app.api, HomeCategory.UHD_4K, shelfCache, { open(it.id) }, onLaunchQuickItem)
-                            TvNavTab.CARTOONS -> HomeScreen(app.api, HomeCategory.CARTOONS, shelfCache, { open(it.id) }, onLaunchQuickItem)
-                            TvNavTab.ANIME -> HomeScreen(app.api, HomeCategory.ANIME, shelfCache, { open(it.id) }, onLaunchQuickItem)
-                            TvNavTab.DOCS -> HomeScreen(app.api, HomeCategory.DOCS, shelfCache, { open(it.id) }, onLaunchQuickItem)
-                            TvNavTab.SHOWS -> HomeScreen(app.api, HomeCategory.SHOWS, shelfCache, { open(it.id) }, onLaunchQuickItem)
-                            TvNavTab.CONCERTS -> HomeScreen(app.api, HomeCategory.CONCERTS, shelfCache, { open(it.id) }, onLaunchQuickItem)
+                            TvNavTab.MOVIES -> HomeScreen(app.api, HomeCategory.MOVIES, shelfCache, { open(it.id) }, onLaunchQuickItem, frame)
+                            TvNavTab.SERIALS -> HomeScreen(app.api, HomeCategory.SERIALS, shelfCache, { open(it.id) }, onLaunchQuickItem, frame)
+                            TvNavTab.UHD_4K -> HomeScreen(app.api, HomeCategory.UHD_4K, shelfCache, { open(it.id) }, onLaunchQuickItem, frame)
+                            TvNavTab.CARTOONS -> HomeScreen(app.api, HomeCategory.CARTOONS, shelfCache, { open(it.id) }, onLaunchQuickItem, frame)
+                            TvNavTab.ANIME -> HomeScreen(app.api, HomeCategory.ANIME, shelfCache, { open(it.id) }, onLaunchQuickItem, frame)
+                            TvNavTab.DOCS -> HomeScreen(app.api, HomeCategory.DOCS, shelfCache, { open(it.id) }, onLaunchQuickItem, frame)
+                            TvNavTab.SHOWS -> HomeScreen(app.api, HomeCategory.SHOWS, shelfCache, { open(it.id) }, onLaunchQuickItem, frame)
+                            TvNavTab.CONCERTS -> HomeScreen(app.api, HomeCategory.CONCERTS, shelfCache, { open(it.id) }, onLaunchQuickItem, frame)
                             TvNavTab.CATALOG -> CatalogScreen(app.api, { open(it.id) })
                             TvNavTab.TOPS -> TopsScreen(app.api, { open(it.id) })
                             TvNavTab.WATCHING -> WatchingScreen(app.api, { open(it.id) })
@@ -315,18 +336,27 @@ private fun TvRootScreen(
                         }
                     }
                     var menuOpen by remember { mutableStateOf(false) }
+                    val screen = rememberGraphicsLayer()
+                    var behind by remember { mutableStateOf<ImageBitmap?>(null) }
                     val openMenu = {
                         returnTo = memory.last
                         menuOpen = true
+                        behind = null
+                        scope.launch { behind = frosted(screen) }
+                        Unit
                     }
                     CompositionLocalProvider(LocalFocusMemory provides memory) {
                         if (PHONE) {
                             PhoneShell(activeTab, tvSettings.incognito, { activeTab = it }, section)
                         } else {
                             val focus = LocalFocusManager.current
-                            Column(
+                            Box(
                                 modifier = Modifier
                                     .fillMaxSize()
+                                    .drawWithContent {
+                                        screen.record { this@drawWithContent.drawContent() }
+                                        drawLayer(screen)
+                                    }
                                     // The menu button of the remote, or left with nothing further left.
                                     .onKeyEvent {
                                         when {
@@ -343,8 +373,10 @@ private fun TvRootScreen(
                                         }
                                     },
                             ) {
-                                TvTopHeader(activeTab, tvSettings.incognito, { activeTab = it }, openMenu)
-                                Box(modifier = Modifier.weight(1f).fillMaxWidth()) { section() }
+                                AmbientLight()
+                                // The rows of a showcase pass under the header, the lists stand below it.
+                                if (activeTab in SHELVES) section() else Box(Modifier.fillMaxSize().padding(top = HEADER)) { section() }
+                                TvTopHeader(activeTab, tvSettings.incognito, news, frame, { activeTab = it }, openMenu)
                             }
                         }
                     }
@@ -354,6 +386,8 @@ private fun TvRootScreen(
                         TvSideMenu(
                             api = app.api,
                             activeTab = activeTab,
+                            news = news,
+                            behind = behind,
                             onSelect = {
                                 // The header gives the focus to a newly opened section itself.
                                 if (it != activeTab) returnTo = null
@@ -394,7 +428,7 @@ private fun TvRootScreen(
         if (leaving) {
             Text(
                 "Нажмите «Назад» ещё раз, чтобы выйти",
-                color = KwColors.OnAccent,
+                color = Color(0xFF101114),
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier
