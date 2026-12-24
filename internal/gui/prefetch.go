@@ -101,13 +101,14 @@ type prefetcher struct {
 	dir         string // follow mode: where segment files go
 	fileSeq     int
 	audioLists  map[string]bool   // playlists the master names as voice tracks
+	subLists    map[string]bool   // and as subtitles, which are not followed
 	listOf      map[string]string // segment key → its playlist
 	active      [2]string         // video and audio playlist being played
 }
 
 func newPrefetcher(fetch func(context.Context, string, string) ([]byte, string, error), limit func() int64) *prefetcher {
 	return &prefetcher{fetch: fetch, limit: limit, playlists: map[string]string{}, wake: make(chan struct{}, prefetchWorkers),
-		audioLists: map[string]bool{}, listOf: map[string]string{}}
+		audioLists: map[string]bool{}, subLists: map[string]bool{}, listOf: map[string]string{}}
 }
 
 // remember keeps a playlist exactly as the player received it: asking the CDN
@@ -133,10 +134,17 @@ func (p *prefetcher) remember(rawURL, body string) {
 		return
 	}
 	for _, line := range strings.Split(body, "\n") {
-		if strings.HasPrefix(line, "#EXT-X-MEDIA:") && strings.Contains(line, "TYPE=AUDIO") {
-			if m := hlsAttrURIRe.FindStringSubmatch(line); len(m) == 2 {
-				p.audioLists[resolveRef(base, m[1])] = true
-			}
+		if !strings.HasPrefix(line, "#EXT-X-MEDIA:") {
+			continue
+		}
+		m := hlsAttrURIRe.FindStringSubmatch(line)
+		if len(m) != 2 {
+			continue
+		}
+		if strings.Contains(line, "TYPE=AUDIO") {
+			p.audioLists[resolveRef(base, m[1])] = true
+		} else if strings.Contains(line, "TYPE=SUBTITLES") {
+			p.subLists[resolveRef(base, m[1])] = true
 		}
 	}
 	for _, g := range parseSegments(body, base, 0) {
@@ -166,7 +174,7 @@ func (p *prefetcher) startFollow(limit int64, dir string) prefetchStatus {
 // followLocked takes a segment request as news of what is being played.
 func (p *prefetcher) followLocked(key string) {
 	list, ok := p.listOf[key]
-	if !ok {
+	if !ok || p.subLists[list] {
 		return
 	}
 	kind := 0

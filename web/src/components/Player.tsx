@@ -585,6 +585,7 @@ export function Player({
   const [stopAfter, setStopAfter] = useState(0);
   const stopAfterRef = useRef(stopAfter);
   stopAfterRef.current = stopAfter;
+  const stopReachedRef = useRef(false); // the limit is used up once it stops
   const nextCanceledRef = useRef(false);
   nextCanceledRef.current = nextCanceled;
   const prefetchedNextRef = useRef<string>("");
@@ -1817,6 +1818,7 @@ export function Player({
         writeCachedProgress(playbackKey.current.id, 0, 0, playbackKey.current.season, playbackKey.current.episode);
       }
       const n = nextRef.current;
+      if (stopAfterRef.current === 1) stopReachedRef.current = true;
       if (n && !nextCanceledRef.current && stopAfterRef.current !== 1) {
         if (stopAfterRef.current > 1) setStopAfter(stopAfterRef.current - 1);
         onChangeRef.current?.(n.season, n.episode);
@@ -1876,6 +1878,10 @@ export function Player({
     hoverSeekRef.current = false;
     setPaused(true);
     setError(null);
+    if (stopReachedRef.current) {
+      stopReachedRef.current = false;
+      setStopAfter(0);
+    }
     setResumeAt(0);
     setActiveAudio(-1);
     setActiveLevel(-1);

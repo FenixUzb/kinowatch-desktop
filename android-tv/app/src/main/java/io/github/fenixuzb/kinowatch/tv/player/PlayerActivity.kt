@@ -96,6 +96,7 @@ class PlayerActivity : ComponentActivity() {
     private var qualityHeld = false
     private var trackPrefsApplied = false
     private var stopAfter = 0 // episodes left to play, this one included; 0 = no limit
+    private var stopReached = false // the limit is used up once it stops
     private var prefetchAheadSec = 0.0
     private val nextFocusRequester = FocusRequester()
 
@@ -273,9 +274,15 @@ class PlayerActivity : ComponentActivity() {
         val gb = app.prefs.settings.value.prefetchGb
         if (directUrl.isNotBlank() || gb <= 0) return
         lifecycleScope.launch {
+            var held = 0L
             while (true) {
-                val limitMb = minOf(gb * 1024L, cacheDir.usableSpace / 2 / (1024 * 1024))
-                if (limitMb > 200) prefetchAheadSec = app.api.prefetchFollow(limitMb) ?: 0.0
+                // What the read-ahead already takes still counts as spare.
+                val limitMb = minOf(gb * 1024L, (cacheDir.usableSpace + held) / 2 / (1024 * 1024))
+                if (limitMb > 200) {
+                    val state = app.api.prefetchFollow(limitMb)
+                    prefetchAheadSec = state?.first ?: 0.0
+                    held = state?.second ?: 0L
+                }
                 delay(10_000)
             }
         }
@@ -348,6 +355,7 @@ class PlayerActivity : ComponentActivity() {
                 hudState.update { it.copy(isBuffering = buffering) }
                 if (playbackState == Player.STATE_ENDED && (playing != null || directUrl.isNotBlank())) {
                     saveProgressNow(force = true)
+                    if (stopAfter == 1) stopReached = true
                     val goOn = !nextCanceled && stopAfter != 1 && hudState.value.nextEpisode != null
                     if (goOn) {
                         if (stopAfter > 1) stopAfter--
@@ -496,6 +504,11 @@ class PlayerActivity : ComponentActivity() {
         }
         healthyMs = 0
         qualityHeld = false
+        if (stopReached) {
+            stopReached = false
+            stopAfter = 0
+            hudState.update { it.copy(stopAfter = 0) }
+        }
         trackPrefsApplied = false
         trackSelector.parameters = trackSelector.parameters.buildUpon()
             .clearOverrides()

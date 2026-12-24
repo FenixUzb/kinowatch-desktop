@@ -273,10 +273,10 @@ class KinoApi(
         runCatching { postJson("/api/discover/marktime", body) }
     }
 
-    /** Seconds of video held ahead on storage, see internal/gui/prefetch.go. */
-    suspend fun prefetchFollow(limitMb: Long): Double? = runCatching {
-        postJson("/api/hls/prefetch", JSONObject().put("follow", true).put("limitMb", limitMb))
-            .optDouble("aheadSec", 0.0)
+    /** Seconds held ahead on storage and the bytes it takes, see internal/gui/prefetch.go. */
+    suspend fun prefetchFollow(limitMb: Long): Pair<Double, Long>? = runCatching {
+        val o = postJson("/api/hls/prefetch", JSONObject().put("follow", true).put("limitMb", limitMb))
+        o.optDouble("aheadSec", 0.0) to o.optLong("bytes", 0L)
     }.getOrNull()
 
     suspend fun prefetchStop() {

@@ -486,4 +486,11 @@ it("does not go on to the next episode when told to stop after this one", async 
   fireEvent.click(rendered.getByText("Остановиться после серии"));
   fireEvent.ended(video);
   expect(onChange).toHaveBeenCalledTimes(1);
+  // Going on by hand starts afresh.
+  rendered.rerender(<I18nProvider><Player id="42" season={1} episode={2} episodes={episodes} onChangeEpisode={onChange} onClose={vi.fn()} /></I18nProvider>);
+  await act(async () => {});
+  rendered.rerender(<I18nProvider><Player id="42" season={1} episode={1} episodes={episodes} onChangeEpisode={onChange} onClose={vi.fn()} /></I18nProvider>);
+  await act(async () => {});
+  fireEvent.ended(video);
+  expect(onChange).toHaveBeenCalledTimes(2);
 });
