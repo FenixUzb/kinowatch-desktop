@@ -745,7 +745,7 @@ async function req<T>(method: string, path: string, body?: unknown, opts: ReqOpt
       (data && typeof data === "object" && "error" in data
         ? String((data as { error: unknown }).error)
         : "") || `HTTP ${res.status}`;
-    throw new Error(msg);
+    throw Object.assign(new Error(msg), { status: res.status });
   }
   return data as T;
 }

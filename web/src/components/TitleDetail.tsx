@@ -2075,7 +2075,8 @@ export function TitleDetail({
     </Modal>
     {playing && detail && (
       <Player
-        key={`${detail.id}-${playing.season ?? ""}-${playing.episode ?? ""}`}
+        // Not keyed by episode: a remount would drop fullscreen.
+        key={detail.id}
         id={detail.id}
         season={playing.season}
         episode={playing.episode}

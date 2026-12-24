@@ -130,6 +130,8 @@ interface CachedProgress {
   at: number;
 }
 
+const LOCAL_RESUME_FRESH_MS = 10 * 60_000;
+
 function progressCacheKey(id: string, season?: number, episode?: number): string {
   return `${id}:${season ?? 0}:${episode ?? 0}`;
 }
@@ -518,6 +520,7 @@ export function Player({
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0); // "Повторить" loads again
   const [audioTracks, setAudioTracks] = useState<AudioOpt[]>([]);
   const [activeAudio, setActiveAudio] = useState(-1);
   const [levels, setLevels] = useState<LevelOpt[]>([]);
@@ -577,6 +580,11 @@ export function Player({
   const pinnedLevelRef = useRef(false);
   const ramLimitRef = useRef(0);
   const [nextCanceled, setNextCanceled] = useState(false);
+  // Episodes left to play before stopping, this one included; 0 = no limit.
+  // Lives as long as the player, not one episode.
+  const [stopAfter, setStopAfter] = useState(0);
+  const stopAfterRef = useRef(stopAfter);
+  stopAfterRef.current = stopAfter;
   const nextCanceledRef = useRef(false);
   nextCanceledRef.current = nextCanceled;
   const prefetchedNextRef = useRef<string>("");
@@ -653,12 +661,13 @@ export function Player({
   // Progress reporting. markRef is reassigned every render so it always sees the
   // current id/season/episode; lastMark throttles to MARK_INTERVAL playback secs.
   // In Incognito mode or live TV (directPlayUrl), progress is never sent!
-  const markRef = useRef<(force: boolean, keepalive?: boolean) => void>(() => {});
+  const markRef = useRef<(force: boolean, keepalive?: boolean, video?: HTMLVideoElement) => void>(() => {});
   const lastMark = useRef(-1);
   const playbackKey = useRef<{ id: string; season?: number; episode?: number } | null>(null);
-  markRef.current = (force: boolean, keepalive = false) => {
+  // On close React has already cleared videoRef, so the cleanup passes its own.
+  markRef.current = (force: boolean, keepalive = false, video?: HTMLVideoElement) => {
     if (directPlayUrl || prefsRef.current.incognito) return;
-    const v = videoRef.current;
+    const v = video || videoRef.current;
     const key = playbackKey.current;
     if (!v || !key) return;
     const time = Math.floor(v.currentTime);
@@ -666,7 +675,7 @@ export function Player({
     const dur = isFinite(v.duration) ? v.duration : 0;
     if (!force && lastMark.current >= 0 && Math.abs(time - lastMark.current) < MARK_INTERVAL) return;
     lastMark.current = time;
-    invalidateStreamCache(key.id);
+    invalidateStreamCache(key.id, key.season ?? 0, key.episode ?? 0);
     invalidateFeedCache("history:");
     invalidateFeedCache("watching:");
     writeCachedProgress(key.id, time, dur, key.season, key.episode);
@@ -1095,6 +1104,9 @@ export function Player({
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
       if (e.deltaY === 0) return;
+      for (let n = e.target as HTMLElement | null; n && n !== el; n = n.parentElement) {
+        if (n.scrollHeight > n.clientHeight && /auto|scroll/.test(getComputedStyle(n).overflowY)) return;
+      }
       e.preventDefault();
       adjustVolume(e.deltaY < 0 ? VOLUME_STEP : -VOLUME_STEP);
     };
@@ -1805,8 +1817,10 @@ export function Player({
         writeCachedProgress(playbackKey.current.id, 0, 0, playbackKey.current.season, playbackKey.current.episode);
       }
       const n = nextRef.current;
-      if (n && !nextCanceledRef.current) onChangeRef.current?.(n.season, n.episode);
-      else setPaused(true);
+      if (n && !nextCanceledRef.current && stopAfterRef.current !== 1) {
+        if (stopAfterRef.current > 1) setStopAfter(stopAfterRef.current - 1);
+        onChangeRef.current?.(n.season, n.episode);
+      } else setPaused(true);
     };
     v.addEventListener("play", onPlay);
     v.addEventListener("pause", onPause);
@@ -1862,6 +1876,10 @@ export function Player({
     hoverSeekRef.current = false;
     setPaused(true);
     setError(null);
+    setResumeAt(0);
+    setActiveAudio(-1);
+    setActiveLevel(-1);
+    setEpDrawerSeason(season ?? 1);
     setAudioTracks([]);
     setLevels([]);
     setPlayingLevelIdx(-1);
@@ -2121,9 +2139,14 @@ export function Player({
                     }
                     start(fresh.playUrl, resumePos);
                   })
-                  .catch(() => {
-                    // No network at all: wait for it rather than give up.
+                  .catch((e: any) => {
                     if (!alive) return;
+                    if (e?.status && e.status < 500 && e.status !== 429) {
+                      setCdnRetrying(false);
+                      setError(e.message || tRef.current("Failed to load stream"));
+                      return;
+                    }
+                    // No network at all: wait for it rather than give up.
                     cdnRefreshes--;
                     setCdnRetryMsg("Нет соединения — жду сеть…");
                     retryLater();
@@ -2172,7 +2195,9 @@ export function Player({
           const cached = readCachedProgress(id, season, episode);
           if (cached && cached.time > 10) {
             const nearEnd = cached.duration > 0 && cached.time > cached.duration - 60;
-            if (!nearEnd && (rt === 0 || cached.time > rt + 5)) {
+            // An old one would override what was watched on another device.
+            const fresh = Date.now() - (cached.at || 0) < LOCAL_RESUME_FRESH_MS;
+            if (fresh && !nearEnd && (rt === 0 || cached.time > rt + 5)) {
               rt = cached.time;
             }
           }
@@ -2216,7 +2241,7 @@ export function Player({
 
     return () => {
       window.clearTimeout(cdnTimer);
-      markRef.current(true); // still bound to the episode that actually played
+      markRef.current(true, !videoRef.current, video); // still bound to the episode that actually played
       playbackKey.current = null;
       alive = false;
       if (hls) hls.destroy();
@@ -2225,7 +2250,7 @@ export function Player({
       video.removeAttribute("src");
       video.load();
     };
-  }, [id, season, episode, title, directPlayUrl]);
+  }, [id, season, episode, title, directPlayUrl, attempt]);
 
   useEffect(() => {
     showChrome();
@@ -2604,6 +2629,7 @@ export function Player({
     !error &&
     !askResume &&
     !nextCanceled &&
+    stopAfter !== 1 &&
     ((duration > 120 && current > 30 && remainingSec <= 20) || !!activeDbOutroSeg);
 
   // Floating Skip Intro pill, see lib/skip.ts.
@@ -2879,10 +2905,19 @@ export function Player({
         {error && (
           <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-4 bg-black/80 p-6 text-center">
             <p className="max-w-md text-sm text-ember-300">{error}</p>
-            <button type="button" onClick={handleClose} className="kw-p-back w-auto gap-2 px-5 text-sm font-medium">
-              <PlayerIconBack className="h-4 w-4" />
-              <span>Назад</span>
-            </button>
+            <div className="flex gap-3">
+              <button
+                type="button"
+                onClick={() => setAttempt((n) => n + 1)}
+                className="kw-p-back w-auto gap-2 px-5 text-sm font-medium"
+              >
+                <span>Повторить</span>
+              </button>
+              <button type="button" onClick={handleClose} className="kw-p-back w-auto gap-2 px-5 text-sm font-medium">
+                <PlayerIconBack className="h-4 w-4" />
+                <span>Назад</span>
+              </button>
+            </div>
           </div>
         )}
 
@@ -4007,6 +4042,18 @@ export function Player({
                         >
                           <ExternalLink className="h-4 w-4 text-[#7FBCFF]" />
                           <span>Открыть в mpv / VLC / MPC</span>
+                        </button>
+                      )}
+                      {hasList && (
+                        <button
+                          type="button"
+                          onClick={() => setStopAfter((n) => (n + 1) % 4)}
+                          className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-[13px] text-white/85 transition hover:bg-white/8 hover:text-white"
+                        >
+                          <span className="truncate">Остановиться после серии</span>
+                          <span className="shrink-0 text-[11px] font-semibold text-[#7FBCFF]">
+                            {stopAfter === 0 ? "Нет" : stopAfter === 1 ? "Этой" : `Через ${stopAfter}`}
+                          </span>
                         </button>
                       )}
                       {!directPlayUrl && typeof api.prefetch === "function" && (

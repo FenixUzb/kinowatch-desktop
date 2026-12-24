@@ -161,6 +161,11 @@ func (s *Server) kpFail(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusUnauthorized, "kino.watch session expired — please sign in again")
 		return
 	}
+	// A refusal is not an outage: the player must not wait it out.
+	if !transientError(err) {
+		writeErr(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
 	writeErr(w, http.StatusBadGateway, err.Error())
 }
 
@@ -291,6 +296,9 @@ func (s *Server) handleKPLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.invalidateKPClient()
+	if s.unsent != nil {
+		s.unsent.clear()
+	}
 	st := s.kpStatus()
 	s.hub.broadcast(Event{Type: "kpauth", Data: st})
 	writeJSON(w, http.StatusOK, st)

@@ -36,6 +36,7 @@ type Server struct {
 	watchSweepMu sync.Mutex
 	findNew      func(context.Context, Watch) ([]string, int, int, error)
 	updater      *updateChecker
+	unsent       *unsentMarks
 	tools        *toolInstaller
 	restart      func() // set by main to re-exec the freshly installed binary
 	mux          *http.ServeMux
@@ -119,6 +120,7 @@ func NewServer(version string, static fs.FS) *Server {
 		apiCache: newRAMCache(int64(budget("KINOWATCH_API_CACHE_MB", 64, 12)) << 20),
 	}
 	s.prefetch = newPrefetcher(s.fetchSegment, s.prefetchLimit)
+	s.unsent = newUnsentMarks(unsentPath(), s.sendUnsentMarks)
 	// Teach the scheduler how to launch a job: resolve the single shared API
 	// client (nil when not signed in → run() fails the job with a clear message)
 	// and start the run goroutine. Sharing one client across discovery and every

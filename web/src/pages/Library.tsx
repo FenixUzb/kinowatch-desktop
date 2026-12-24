@@ -291,13 +291,42 @@ function EpisodeFile({ file, episodeKey, onOpen }: {
 }
 
 // Keep the episode title separate from the files and tracks it contains.
+// Watched marks of the account for one title, asked for only when its list is
+// opened. Offline (or for a title without an id) there are simply none.
+function useWatchMarks(itemId: string): Map<string, "watched" | "started"> {
+  const [marks, setMarks] = useState(() => new Map<string, "watched" | "started">());
+  useEffect(() => {
+    if (!itemId || typeof api.discoverItem !== "function") return;
+    let alive = true;
+    api
+      .discoverItem(itemId)
+      .then((d) => {
+        const next = new Map<string, "watched" | "started">();
+        for (const season of d.seasons || []) {
+          for (const ep of season.episodes) {
+            if (ep.watched) next.set(`${ep.season}:${ep.episode}`, "watched");
+            else if ((ep.watchedTime || 0) > 0) next.set(`${ep.season}:${ep.episode}`, "started");
+          }
+        }
+        if (alive) setMarks(next);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [itemId]);
+  return marks;
+}
+
 function EpisodeRow({
   e,
+  mark,
   busy,
   onOpen,
   onDelete,
 }: {
   e: LibraryEpisode;
+  mark?: "watched" | "started";
   busy: boolean;
   onOpen: (file: LibraryEpisode) => void;
   onDelete: () => void;
@@ -314,6 +343,16 @@ function EpisodeRow({
           {e.key}
         </span>
         <h4 className="min-w-0 flex-1 wrap-break-word pt-0.5 text-sm font-medium leading-relaxed text-slate-200">{title}</h4>
+        {mark && (
+          <span
+            className={clsx(
+              "shrink-0 rounded-md px-2 py-1 text-[11px] font-medium",
+              mark === "watched" ? "bg-emerald-500/10 text-emerald-300" : "bg-sky-500/10 text-sky-300",
+            )}
+          >
+            {mark === "watched" ? "Просмотрено" : "Начато"}
+          </span>
+        )}
         <button
           className="shrink-0 rounded-md p-1.5 text-slate-600 transition hover:bg-ember-500/10 hover:text-ember-300 focus-visible:text-ember-300 disabled:opacity-40"
           aria-label={t("Delete {episode} from disk", { episode: e.key })}
@@ -333,17 +372,20 @@ function EpisodeRow({
 
 // Group episodes by season, keeping every file and its voiceovers together.
 function EpisodeList({
+  itemId,
   bySeason,
   removingKey,
   onOpen,
   onDelete,
 }: {
+  itemId: string;
   bySeason: [number, LibraryEpisode[]][];
   removingKey: string | null;
   onOpen: (e: LibraryEpisode) => void;
   onDelete: (e: LibraryEpisode) => void;
 }) {
   const { t } = useI18n();
+  const marks = useWatchMarks(itemId);
   return (
     <div className="space-y-3">
       {bySeason.map(([season, eps]) => (
@@ -360,6 +402,7 @@ function EpisodeList({
               <EpisodeRow
                 key={e.key}
                 e={e}
+                mark={marks.get(`${e.season}:${e.episode}`)}
                 busy={removingKey === e.key}
                 onOpen={onOpen}
                 onDelete={() => onDelete(e)}
@@ -567,6 +610,7 @@ function SeriesCard({ s, onDeleted, onOpenCard, onPickGenre }: CardProps) {
       {open && hasList && (
         <div className="border-t border-white/5 bg-black/20 p-3">
           <EpisodeList
+            itemId={itemIdOf(s)}
             bySeason={bySeason}
             removingKey={removingKey}
             onOpen={(e) => openPath(e.path)}
@@ -756,6 +800,7 @@ function SeriesTile({ s, onDeleted, onOpenCard, onPickGenre }: CardProps) {
         }
       >
         <EpisodeList
+          itemId={itemIdOf(s)}
           bySeason={bySeason}
           removingKey={removingKey}
           onOpen={(e) => openPath(e.path)}

@@ -6,6 +6,10 @@ package gui
 // episode is kept here, in RAM: the player names the playlists it is playing,
 // their segments are downloaded a few at a time, and /api/hls serves them from
 // memory. Once that is done the episode finishes even with the network gone.
+//
+// A TV box cannot spare that much memory, so its app asks for "follow" mode:
+// the server works out what is playing from the segments the player requests,
+// keeps the read-ahead in files, and deletes what has been watched.
 
 import (
 	"context"
@@ -16,6 +20,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -35,6 +40,9 @@ const (
 	prefetchPlaylistMax = 32
 	// Played segments this close behind the position are kept for rewinding.
 	prefetchKeepBehind = 30.0
+	// In follow mode the position is where the player is loading, which runs up
+	// to a minute ahead of what is on screen.
+	followKeepBehind = 90.0
 )
 
 type prefetchSeg struct {
@@ -49,7 +57,9 @@ func (g prefetchSeg) key() string { return g.url + "|" + g.rng }
 
 type prefetchEntry struct {
 	done  chan struct{} // closed once data or failed is set
-	data  []byte
+	data  []byte        // nil when the segment is in a file
+	file  string
+	size  int64
 	ctype string
 	ready bool
 }
@@ -85,10 +95,19 @@ type prefetcher struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	wake    chan struct{}
+
+	follow      bool
+	clientLimit int64  // follow mode: what the app allows
+	dir         string // follow mode: where segment files go
+	fileSeq     int
+	audioLists  map[string]bool   // playlists the master names as voice tracks
+	listOf      map[string]string // segment key → its playlist
+	active      [2]string         // video and audio playlist being played
 }
 
 func newPrefetcher(fetch func(context.Context, string, string) ([]byte, string, error), limit func() int64) *prefetcher {
-	return &prefetcher{fetch: fetch, limit: limit, playlists: map[string]string{}, wake: make(chan struct{}, prefetchWorkers)}
+	return &prefetcher{fetch: fetch, limit: limit, playlists: map[string]string{}, wake: make(chan struct{}, prefetchWorkers),
+		audioLists: map[string]bool{}, listOf: map[string]string{}}
 }
 
 // remember keeps a playlist exactly as the player received it: asking the CDN
@@ -100,10 +119,96 @@ func (p *prefetcher) remember(rawURL, body string) {
 		p.order = append(p.order, rawURL)
 		if len(p.order) > prefetchPlaylistMax {
 			delete(p.playlists, p.order[0])
+			for key, list := range p.listOf {
+				if list == p.order[0] {
+					delete(p.listOf, key)
+				}
+			}
 			p.order = p.order[1:]
 		}
 	}
 	p.playlists[rawURL] = body
+	base, err := url.Parse(rawURL)
+	if err != nil {
+		return
+	}
+	for _, line := range strings.Split(body, "\n") {
+		if strings.HasPrefix(line, "#EXT-X-MEDIA:") && strings.Contains(line, "TYPE=AUDIO") {
+			if m := hlsAttrURIRe.FindStringSubmatch(line); len(m) == 2 {
+				p.audioLists[resolveRef(base, m[1])] = true
+			}
+		}
+	}
+	for _, g := range parseSegments(body, base, 0) {
+		if !g.always {
+			p.listOf[g.key()] = rawURL
+		}
+	}
+}
+
+// startFollow turns follow mode on, or keeps it alive: a paused player asks for
+// no segments.
+func (p *prefetcher) startFollow(limit int64, dir string) prefetchStatus {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.follow {
+		p.stopLocked()
+		_ = os.RemoveAll(dir) // left over from a run that was killed
+		if os.MkdirAll(dir, 0o700) != nil {
+			return prefetchStatus{}
+		}
+		p.follow, p.dir, p.active = true, dir, [2]string{}
+	}
+	p.clientLimit, p.seen = limit, time.Now()
+	return p.statusLocked()
+}
+
+// followLocked takes a segment request as news of what is being played.
+func (p *prefetcher) followLocked(key string) {
+	list, ok := p.listOf[key]
+	if !ok {
+		return
+	}
+	kind := 0
+	if p.audioLists[list] {
+		kind = 1
+	}
+	p.active[kind] = list
+	var lists []string
+	for _, l := range p.active {
+		if l != "" {
+			lists = append(lists, l)
+		}
+	}
+	base, err := url.Parse(list)
+	if err != nil {
+		return
+	}
+	for _, g := range parseSegments(p.playlists[list], base, 0) {
+		if g.key() == key {
+			p.updateLocked(lists, g.start)
+			return
+		}
+	}
+}
+
+func (p *prefetcher) limitLocked() int64 {
+	if p.follow {
+		return p.clientLimit
+	}
+	return p.limit()
+}
+
+func (p *prefetcher) dropLocked(key string) {
+	e, ok := p.entries[key]
+	if !ok {
+		return
+	}
+	p.used -= e.size // zero while still downloading
+	if e.file != "" {
+		_ = os.Remove(e.file)
+	}
+	delete(p.entries, key)
 }
 
 func (p *prefetcher) playlist(rawURL string) (string, bool) {
@@ -117,7 +222,14 @@ func (p *prefetcher) playlist(rawURL string) (string, bool) {
 func (p *prefetcher) update(lists []string, pos float64) prefetchStatus {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.limit() <= 0 {
+	if p.follow {
+		p.stopLocked()
+	}
+	return p.updateLocked(lists, pos)
+}
+
+func (p *prefetcher) updateLocked(lists []string, pos float64) prefetchStatus {
+	if p.limitLocked() <= 0 {
 		return prefetchStatus{}
 	}
 	p.pos, p.seen = pos, time.Now()
@@ -154,13 +266,20 @@ func (p *prefetcher) update(lists []string, pos float64) prefetchStatus {
 			p.wanted[g.key()] = g
 		}
 		// Another quality or voice track: what only the old one needed goes.
-		for k, e := range p.entries {
+		for k := range p.entries {
 			if _, ok := p.wanted[k]; !ok {
-				p.used -= int64(len(e.data)) // zero while still downloading
-				delete(p.entries, k)
+				p.dropLocked(k)
 			}
 		}
 		p.fails, p.retryAt = 0, time.Time{}
+	}
+	// A TV box frees what has been watched straight away.
+	if p.follow {
+		for _, g := range p.segs {
+			if e, ok := p.entries[g.key()]; ok && e.ready && !g.always && g.end <= p.pos-followKeepBehind {
+				p.dropLocked(g.key())
+			}
+		}
 	}
 	if p.cancel == nil {
 		p.ctx, p.cancel = context.WithCancel(context.Background())
@@ -188,6 +307,10 @@ func (p *prefetcher) stop() {
 }
 
 func (p *prefetcher) stopLocked() {
+	if p.follow {
+		_ = os.RemoveAll(p.dir)
+		p.follow, p.dir, p.clientLimit, p.active = false, "", 0, [2]string{}
+	}
 	if p.cancel == nil {
 		return
 	}
@@ -238,7 +361,7 @@ func (p *prefetcher) nextLocked() (prefetchSeg, bool) {
 		if _, ok := p.entries[g.key()]; ok {
 			continue
 		}
-		if p.used >= p.limit() && !p.evictLocked() {
+		if p.used >= p.limitLocked() && !p.evictLocked() {
 			return prefetchSeg{}, false
 		}
 		return g, true
@@ -253,8 +376,7 @@ func (p *prefetcher) evictLocked() bool {
 			continue
 		}
 		if e, ok := p.entries[g.key()]; ok && e.ready {
-			p.used -= int64(len(e.data))
-			delete(p.entries, g.key())
+			p.dropLocked(g.key())
 			return true
 		}
 	}
@@ -273,10 +395,25 @@ func (p *prefetcher) load(ctx context.Context, g prefetchSeg, e *prefetchEntry) 
 	cancel()
 
 	p.mu.Lock()
+	dir := p.dir
+	p.fileSeq++
+	name := filepath.Join(dir, strconv.Itoa(p.fileSeq)+".seg")
+	p.mu.Unlock()
+	file, size := "", int64(len(data))
+	if err == nil && dir != "" {
+		if err = os.WriteFile(name, data, 0o600); err == nil {
+			file, data = name, nil
+		}
+	}
+
+	p.mu.Lock()
 	defer p.mu.Unlock()
 	defer close(e.done)
 	key := g.key()
 	if p.ctx != ctx || p.entries[key] != e {
+		if file != "" {
+			_ = os.Remove(file)
+		}
 		return
 	}
 	if err != nil {
@@ -285,8 +422,8 @@ func (p *prefetcher) load(ctx context.Context, g prefetchSeg, e *prefetchEntry) 
 		p.retryAt = time.Now().Add(min(time.Duration(p.fails)*2*time.Second, 30*time.Second))
 		return
 	}
-	e.data, e.ctype, e.ready = data, ctype, true
-	p.used += int64(len(data))
+	e.data, e.file, e.size, e.ctype, e.ready = data, file, size, ctype, true
+	p.used += size
 	p.fails, p.retryAt = 0, time.Time{}
 }
 
@@ -295,6 +432,9 @@ func (p *prefetcher) load(ctx context.Context, g prefetchSeg, e *prefetchEntry) 
 func (p *prefetcher) get(ctx context.Context, rawURL, rng string) ([]byte, string, bool) {
 	key := rawURL + "|" + rng
 	p.mu.Lock()
+	if p.follow {
+		p.followLocked(key)
+	}
 	e := p.entries[key]
 	if e == nil {
 		g, ok := p.wanted[key]
@@ -311,7 +451,14 @@ func (p *prefetcher) get(ctx context.Context, rawURL, rng string) ([]byte, strin
 	case <-ctx.Done():
 		return nil, "", false
 	}
-	return e.data, e.ctype, e.ready
+	if !e.ready {
+		return nil, "", false
+	}
+	if e.file != "" {
+		data, err := os.ReadFile(e.file)
+		return data, e.ctype, err == nil
+	}
+	return e.data, e.ctype, true
 }
 
 func (p *prefetcher) status() prefetchStatus {
@@ -321,7 +468,7 @@ func (p *prefetcher) status() prefetchStatus {
 }
 
 func (p *prefetcher) statusLocked() prefetchStatus {
-	st := prefetchStatus{Active: p.cancel != nil, Bytes: p.used, LimitBytes: max(p.limit(), 0)}
+	st := prefetchStatus{Active: p.cancel != nil, Bytes: p.used, LimitBytes: max(p.limitLocked(), 0)}
 	if !st.Active {
 		return st
 	}
@@ -344,7 +491,7 @@ func (p *prefetcher) statusLocked() prefetchStatus {
 		}
 	}
 	st.AheadSec = max(slices.Min(until)-p.pos, 0)
-	st.Capped = !st.Complete && p.used >= p.limit()
+	st.Capped = !st.Complete && p.used >= p.limitLocked()
 	return st
 }
 
@@ -497,8 +644,16 @@ func (s *Server) handlePrefetch(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Playlists []string `json:"playlists"`
 		Position  float64  `json:"position"`
+		// Follow mode (TV app): no playlists, only how much space to use.
+		Follow  bool  `json:"follow"`
+		LimitMB int64 `json:"limitMb"`
 	}
-	if err := decodeJSON(w, r, &in); err != nil || len(in.Playlists) == 0 || len(in.Playlists) > 2 {
+	err := decodeJSON(w, r, &in)
+	if err == nil && in.Follow && in.LimitMB > 0 && in.LimitMB <= 64<<10 {
+		writeJSON(w, http.StatusOK, s.prefetch.startFollow(in.LimitMB<<20, filepath.Join(os.TempDir(), "kinowatch-prefetch")))
+		return
+	}
+	if err != nil || in.Follow || len(in.Playlists) == 0 || len(in.Playlists) > 2 {
 		writeErr(w, http.StatusBadRequest, "bad prefetch request")
 		return
 	}

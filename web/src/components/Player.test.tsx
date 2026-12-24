@@ -445,3 +445,45 @@ it("captures full-resolution PNG frame screenshots via button and Shift+S and ke
   });
   expect(mocks.saveScreenshot).toHaveBeenCalledTimes(1);
 });
+
+it("saves the final position when the player closes", async () => {
+  const fetchSpy = vi.fn().mockResolvedValue({ ok: true });
+  vi.stubGlobal("fetch", fetchSpy);
+  const rendered = render(<I18nProvider><Player id="42" onClose={vi.fn()} /></I18nProvider>);
+  await act(async () => {});
+  act(() => mocks.instances[0].handlers.get("manifest")());
+  rendered.container.querySelector("video")!.currentTime = 120.4;
+  rendered.unmount();
+  const sent = fetchSpy.mock.calls.find((c) => c[0] === "/api/discover/marktime");
+  expect(sent && JSON.parse(sent[1].body).time).toBe(120);
+  vi.unstubAllGlobals();
+});
+
+it("keeps fullscreen when the episode changes", async () => {
+  const setFullscreen = vi.fn().mockResolvedValue(true);
+  (window as any).__kwSetFullscreen = setFullscreen;
+  const rendered = render(<I18nProvider><Player id="42" season={1} episode={1} onClose={vi.fn()} /></I18nProvider>);
+  await act(async () => {});
+  await act(async () => { fireEvent.keyDown(window, { key: "f", code: "KeyF" }); });
+  expect(setFullscreen).toHaveBeenLastCalledWith(true);
+  rendered.rerender(<I18nProvider><Player id="42" season={1} episode={2} onClose={vi.fn()} /></I18nProvider>);
+  await act(async () => {});
+  expect(setFullscreen).not.toHaveBeenCalledWith(false);
+  rendered.unmount();
+  delete (window as any).__kwSetFullscreen;
+  delete (window as any).__kwFullscreenState;
+});
+
+it("does not go on to the next episode when told to stop after this one", async () => {
+  const onChange = vi.fn();
+  const episodes = [{ season: 1, episode: 1, title: "One" }, { season: 1, episode: 2, title: "Two" }];
+  const rendered = render(<I18nProvider><Player id="42" season={1} episode={1} episodes={episodes} onChangeEpisode={onChange} onClose={vi.fn()} /></I18nProvider>);
+  await act(async () => {});
+  const video = rendered.container.querySelector("video")!;
+  fireEvent.ended(video);
+  expect(onChange).toHaveBeenCalledTimes(1);
+  fireEvent.click(rendered.getByLabelText("Дополнительно"));
+  fireEvent.click(rendered.getByText("Остановиться после серии"));
+  fireEvent.ended(video);
+  expect(onChange).toHaveBeenCalledTimes(1);
+});
