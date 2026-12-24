@@ -37,6 +37,8 @@ import io.github.fenixuzb.kinowatch.tv.data.episodeToContinue
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import io.github.fenixuzb.kinowatch.tv.data.*
+import io.github.fenixuzb.kinowatch.tv.KinoWatchTvApp
+import kotlin.coroutines.cancellation.CancellationException
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvActionButton
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvPosterCard
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvRatingRow
@@ -74,8 +76,8 @@ fun DetailScreen(
         error = null
         try {
             val dDef = async { api.discoverItem(itemId) }
-            val sDef = async { runCatching { api.discoverSimilar(itemId) }.getOrElse { emptyList() } }
-            val bDef = async { runCatching { api.itemBookmarks(itemId) }.getOrNull() }
+            val sDef = async { attempt { api.discoverSimilar(itemId) }.getOrElse { emptyList() } }
+            val bDef = async { attempt { api.itemBookmarks(itemId) }.getOrNull() }
             val d = dDef.await()
             detail = d
             inWatchlist = d.item.inWatchlist
@@ -90,11 +92,19 @@ fun DetailScreen(
                 folders = f
                 memberIds = m
             }
+        } catch (c: CancellationException) {
+            throw c
         } catch (t: Throwable) {
             error = t.message ?: "Ошибка загрузки карточки"
         } finally {
             loading = false
         }
+    }
+
+    // Back from the player: the marks and the episode to continue have moved.
+    val watchEpoch by KinoWatchTvApp.instance.watchEpoch.collectAsState()
+    LaunchedEffect(watchEpoch) {
+        if (detail != null) attempt { api.discoverItem(itemId) }.onSuccess { detail = it }
     }
 
     LaunchedEffect(detail?.item?.id) {

@@ -1,5 +1,18 @@
 package io.github.fenixuzb.kinowatch.tv.data
 
+import kotlin.coroutines.cancellation.CancellationException
+
+/** runCatching that lets a cancelled coroutine stay cancelled. */
+inline fun <T> attempt(block: () -> T): Result<T> = try {
+    Result.success(block())
+} catch (c: CancellationException) {
+    throw c
+} catch (t: Throwable) {
+    Result.failure(t)
+}
+
+fun failureText(t: Throwable?): String = t?.message?.takeIf { it.isNotBlank() } ?: "Нет соединения"
+
 /**
  * The episode a series should open at: the furthest one the account has started,
  * or the one after it when it was watched to the end. Specials (season 0) only

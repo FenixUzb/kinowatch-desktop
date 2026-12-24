@@ -27,11 +27,12 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -83,6 +84,20 @@ class PlayerActivity : ComponentActivity() {
     private var nextCanceled: Boolean = false
     private var cdnRetries: Int = 0
     private var currentStreamInfo: StreamInfo? = null
+
+    // The episode whose video is in the player; null while another one loads,
+    // so that no progress is written under the wrong number.
+    private var playing: Pair<Int, Int>? = null
+    // Where to come back to after a failure.
+    private var keptSec: Int = 0
+    private var requested: Pair<Int, Int> = 0 to 0
+    private var needsQuickStart = false
+    private var healthyMs = 0L
+    private var qualityHeld = false
+    private var trackPrefsApplied = false
+    private var stopAfter = 0 // episodes left to play, this one included; 0 = no limit
+    private var prefetchAheadSec = 0.0
+    private val nextFocusRequester = FocusRequester()
 
     @Suppress("DEPRECATION", "UNCHECKED_CAST")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -150,6 +165,9 @@ class PlayerActivity : ComponentActivity() {
                         chromeVisible = visible,
                         openMenu = menu,
                         playFocusRequester = playFocusRequester,
+                        nextFocusRequester = nextFocusRequester,
+                        onRetry = { retry() },
+                        onCycleStopAfter = { cycleStopAfter() },
                         onInteract = { showChromeAutoHide() },
                         onBack = { finishCleanly() },
                         onTogglePlay = { togglePlayPause() },
@@ -174,10 +192,7 @@ class PlayerActivity : ComponentActivity() {
                         onCycleLeveler = { cycleLeveler() },
                         onCycleStatsMode = { cycleStatsMode() },
                         onSkipIntro = { triggerSkipIntro(manual = true) },
-                        onCancelNext = {
-                            nextCanceled = true
-                            hudState.update { it.copy(showNextCard = false) }
-                        },
+                        onCancelNext = { cancelNext() },
                         onResumeChoice = { resume ->
                             val targetMs = if (resume) hudState.value.askResumeSec * 1000L else 0L
                             hudState.update { it.copy(askResumeSec = 0) }
@@ -191,6 +206,7 @@ class PlayerActivity : ComponentActivity() {
         }
 
         startTelemetryLoop()
+        startPrefetchLoop()
         if (directUrl.isNotBlank()) {
             playUrl(directUrl, subtitles = emptyList(), resumeSec = 0)
         } else if (episodes.isNotEmpty()) {
@@ -203,13 +219,86 @@ class PlayerActivity : ComponentActivity() {
     // "Continue watching" and the home hero start a title without opening its
     // card, so a series arrives with no episode list and often no episode.
     private fun loadQuickStart() {
+        needsQuickStart = false
+        hudState.update { it.copy(error = null, isBuffering = true) }
         lifecycleScope.launch {
-            val all = runCatching { app.api.discoverItem(itemId) }.getOrNull()
-                ?.seasons?.flatMap { it.episodes }.orEmpty()
+            val detail = try {
+                app.api.discoverItem(itemId)
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                // Without the episode list a series would start at nothing.
+                if (curEpisode <= 0 && mediaType in SERIES_TYPES) {
+                    needsQuickStart = true
+                    hudState.update { it.copy(isBuffering = false, error = t.message ?: "Нет соединения") }
+                    return@launch
+                }
+                null
+            }
+            val all = detail?.seasons?.flatMap { it.episodes }.orEmpty()
             episodes = all
             hudState.update { it.copy(episodes = all) }
             val pick = if (curEpisode > 0) null else episodeToContinue(all)
             loadEpisode(pick?.season ?: curSeason, pick?.episode ?: curEpisode)
+        }
+    }
+
+    private fun retry() {
+        cdnRetries = 0
+        when {
+            directUrl.isNotBlank() -> {
+                hudState.update { it.copy(error = null) }
+                playUrl(directUrl, subtitles = emptyList())
+            }
+            needsQuickStart -> loadQuickStart()
+            else -> loadEpisode(curSeason, curEpisode, overrideResumeSec = keptSec.takeIf { it > 3 })
+        }
+    }
+
+    private fun cycleStopAfter() {
+        stopAfter = (stopAfter + 1) % 4
+        hudState.update { it.copy(stopAfter = stopAfter, showNextCard = it.showNextCard && stopAfter != 1) }
+        showCenterOsd(
+            when (stopAfter) {
+                0 -> "Серии идут подряд"
+                1 -> "Остановиться после этой серии"
+                else -> "Остановиться после $stopAfter серий"
+            },
+        )
+    }
+
+    // The TV has no memory for a whole episode, so the read-ahead lives on its
+    // storage: watched parts are deleted as it goes, and nothing stays behind.
+    private fun startPrefetchLoop() {
+        val gb = app.prefs.settings.value.prefetchGb
+        if (directUrl.isNotBlank() || gb <= 0) return
+        lifecycleScope.launch {
+            while (true) {
+                val limitMb = minOf(gb * 1024L, cacheDir.usableSpace / 2 / (1024 * 1024))
+                if (limitMb > 200) prefetchAheadSec = app.api.prefetchFollow(limitMb) ?: 0.0
+                delay(10_000)
+            }
+        }
+    }
+
+    // Cached segments arrive instantly, which would push Auto to a quality that
+    // is not being cached: after a steady minute, hold the one that is playing.
+    private fun holdPlayingQuality() {
+        // Once per episode: choosing "Auto" afterwards is respected.
+        if (qualityHeld || app.prefs.settings.value.prefetchGb <= 0) return
+        qualityHeld = true
+        if (trackSelector.parameters.overrides.values.any { it.type == C.TRACK_TYPE_VIDEO }) return
+        val format = exoPlayer.videoFormat ?: return
+        for (group in exoPlayer.currentTracks.groups) {
+            if (group.type != C.TRACK_TYPE_VIDEO) continue
+            for (i in 0 until group.length) {
+                if (group.getTrackFormat(i).id == format.id) {
+                    trackSelector.parameters = trackSelector.parameters.buildUpon()
+                        .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, i))
+                        .build()
+                    return
+                }
+            }
         }
     }
 
@@ -257,14 +346,23 @@ class PlayerActivity : ComponentActivity() {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 val buffering = playbackState == Player.STATE_BUFFERING
                 hudState.update { it.copy(isBuffering = buffering) }
-                if (playbackState == Player.STATE_ENDED) {
+                if (playbackState == Player.STATE_ENDED && (playing != null || directUrl.isNotBlank())) {
                     saveProgressNow(force = true)
-                    if (!nextCanceled && hudState.value.nextEpisode != null) {
+                    val goOn = !nextCanceled && stopAfter != 1 && hudState.value.nextEpisode != null
+                    if (goOn) {
+                        if (stopAfter > 1) stopAfter--
+                        hudState.update { it.copy(stopAfter = stopAfter) }
                         switchEpisodeByDelta(1)
                     } else {
                         chromeVisible.value = true
                     }
                 }
+            }
+
+            // The screen stays on only while something is playing.
+            override fun onEvents(player: Player, events: Player.Events) {
+                playerViewRef?.keepScreenOn = player.playWhenReady &&
+                    (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -282,6 +380,7 @@ class PlayerActivity : ComponentActivity() {
 
             override fun onTracksChanged(tracks: Tracks) {
                 refreshTrackLists(tracks)
+                applyTrackPrefs()
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -292,12 +391,15 @@ class PlayerActivity : ComponentActivity() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                // CDN 403 auto-recovery: refresh signed HLS stream from Go core seamlessly
+                healthyMs = 0
+                val asked = hudState.value.askResumeSec > 0
+                val posSec = (exoPlayer.currentPosition / 1000L).toInt()
+                if (!asked && posSec > 3) keptSec = posSec
+                // Refresh the signed stream link and go on where it broke.
                 if (directUrl.isBlank() && cdnRetries < 2) {
                     cdnRetries++
-                    val posSec = (exoPlayer.currentPosition / 1000L).toInt()
                     showCenterOsd("Переподключаем видео…")
-                    loadEpisode(curSeason, curEpisode, overrideResumeSec = posSec)
+                    loadEpisode(curSeason, curEpisode, overrideResumeSec = keptSec.takeIf { it > 3 && !asked })
                 } else {
                     hudState.update {
                         it.copy(
@@ -384,12 +486,26 @@ class PlayerActivity : ComponentActivity() {
     private fun loadEpisode(season: Int, episode: Int, overrideResumeSec: Int? = null) {
         saveProgressNow(force = true)
         loadJob?.cancel()
+        playing = null
+        exoPlayer.stop()
+        exoPlayer.clearMediaItems()
+        if (requested != season to episode) {
+            requested = season to episode
+            keptSec = 0
+            cdnRetries = 0
+        }
+        healthyMs = 0
+        qualityHeld = false
+        trackPrefsApplied = false
+        trackSelector.parameters = trackSelector.parameters.buildUpon()
+            .clearOverrides()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            .build()
         curSeason = season
         curEpisode = episode
         lastMarkedSec = -1
         autoSkippedIntro = false
         nextCanceled = false
-        if (overrideResumeSec == null) cdnRetries = 0
         updateHeaderTexts()
 
         hudState.update {
@@ -420,7 +536,7 @@ class PlayerActivity : ComponentActivity() {
                 playUrl(
                     url = stream.playUrl,
                     subtitles = stream.subtitles,
-                    resumeSec = if (overrideResumeSec != null) overrideResumeSec else 0,
+                    resumeSec = overrideResumeSec ?: 0,
                     askResumeSec = if (askResume) resumeSec else 0,
                 )
 
@@ -441,6 +557,8 @@ class PlayerActivity : ComponentActivity() {
                         }
                     }
                 }
+            } catch (c: CancellationException) {
+                throw c
             } catch (t: Throwable) {
                 hudState.update {
                     it.copy(
@@ -473,10 +591,9 @@ class PlayerActivity : ComponentActivity() {
             .setSubtitleConfigurations(subConfigs)
             .build()
 
-        val mediaSource = HlsMediaSource.Factory(dataSourceFactory)
-            .setAllowChunklessPreparation(true)
-            .createMediaSource(mediaItem)
+        val mediaSource = DefaultMediaSourceFactory(dataSourceFactory).createMediaSource(mediaItem)
 
+        playing = curSeason to curEpisode
         exoPlayer.setMediaSource(mediaSource)
         exoPlayer.prepare()
         if (resumeSec > 0) {
@@ -522,6 +639,8 @@ class PlayerActivity : ComponentActivity() {
                 }
                 val line2 = buildString {
                     append("Буфер ${bufAheadSec}с")
+                    val spare = prefetchAheadSec.toLong()
+                    if (spare > 60) append(" · в запасе ${spare / 60} мин")
                     if (aInfo.isNotBlank()) append(" · $aInfo")
                     append(lvlLbl)
                 }
@@ -543,7 +662,16 @@ class PlayerActivity : ComponentActivity() {
                 val remMs = if (dur > 0) dur - pos else Long.MAX_VALUE
                 val inCredits = (credits != null && posSec >= credits.start) ||
                     (dur > 120_000L && pos > 30_000L && remMs <= 20_000L)
-                val showNext = !nextCanceled && curState.nextEpisode != null && inCredits && curState.askResumeSec == 0
+                val showNext = !nextCanceled && stopAfter != 1 && curState.nextEpisode != null && inCredits &&
+                    curState.askResumeSec == 0
+
+                if (exoPlayer.isPlaying) {
+                    healthyMs += 500
+                    if (healthyMs >= 60_000) {
+                        cdnRetries = 0
+                        holdPlayingQuality()
+                    }
+                }
 
                 hudState.update {
                     it.copy(
@@ -631,7 +759,8 @@ class PlayerActivity : ComponentActivity() {
                     val disabled = trackSelector.parameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
                     for (tIdx in 0 until group.length) {
                         val f = group.getTrackFormat(tIdx)
-                        val rawLabel = f.label?.takeIf { it.isNotBlank() } ?: languageDisplay(f.language)
+                        val rawLabel = f.label?.takeIf { it.isNotBlank() }
+                            ?: languageDisplay(f.language).takeIf { it != "Аудио" } ?: "Субтитры"
                         val sel = !disabled && group.isTrackSelected(tIdx)
                         if (sel) selectedSubCode = subBadgeCode(f.language, rawLabel)
                         subs += TrackOption(
@@ -669,10 +798,12 @@ class PlayerActivity : ComponentActivity() {
         val builder = trackSelector.parameters.buildUpon()
         if (opt == null) {
             builder.clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+            app.prefs.setRememberedQuality(itemId, "")
             showCenterOsd("Качество: Авто (4K)")
         } else {
             val g = exoPlayer.currentTracks.groups.getOrNull(opt.groupIndex) ?: return
             builder.setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, opt.trackIndex))
+            app.prefs.setRememberedQuality(itemId, opt.label)
             showCenterOsd("Качество: ${opt.label}")
         }
         trackSelector.parameters = builder.build()
@@ -693,12 +824,40 @@ class PlayerActivity : ComponentActivity() {
         if (opt == null) {
             builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             builder.clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            app.prefs.setRememberedSub(itemId, "")
             showCenterOsd("Субтитры: Выкл")
         } else {
             val g = exoPlayer.currentTracks.groups.getOrNull(opt.groupIndex) ?: return
             builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
             builder.setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, opt.trackIndex))
+            app.prefs.setRememberedSub(itemId, opt.label)
             showCenterOsd("Субтитры: ${opt.label}")
+        }
+        trackSelector.parameters = builder.build()
+    }
+
+    // Once per episode, when its tracks are first known.
+    private fun applyTrackPrefs() {
+        val state = hudState.value
+        if (trackPrefsApplied || state.audioOptions.isEmpty()) return
+        trackPrefsApplied = true
+        val groups = exoPlayer.currentTracks.groups
+        val builder = trackSelector.parameters.buildUpon()
+        fun choose(opt: TrackOption) {
+            val g = groups.getOrNull(opt.groupIndex) ?: return
+            builder.setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, opt.trackIndex))
+        }
+        app.prefs.getRememberedAudio(itemId)?.let { wanted ->
+            state.audioOptions.firstOrNull { cleanVoiceLabel(it.label) == cleanVoiceLabel(wanted) }?.let(::choose)
+        }
+        app.prefs.getRememberedSub(itemId)?.takeIf { it.isNotEmpty() }?.let { wanted ->
+            state.subOptions.firstOrNull { it.label == wanted }?.let {
+                builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                choose(it)
+            }
+        }
+        app.prefs.getRememberedQuality(itemId)?.takeIf { it.isNotEmpty() }?.let { wanted ->
+            state.videoOptions.firstOrNull { it.label == wanted }?.let(::choose)
         }
         trackSelector.parameters = builder.build()
     }
@@ -768,6 +927,11 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    private fun cancelNext() {
+        nextCanceled = true
+        hudState.update { it.copy(showNextCard = false) }
+    }
+
     private fun togglePlayPause() {
         if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
         showChromeAutoHide()
@@ -799,7 +963,9 @@ class PlayerActivity : ComponentActivity() {
             else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
         }
         pv.subtitleView?.apply {
-            setBottomPaddingFraction(if (barShown) 0.25f else 0.05f)
+            setBottomPaddingFraction(0.05f)
+            // VTT cues carry their own line, which the padding does not move.
+            translationY = if (barShown) -0.3f * pv.height else 0f
             val sp = when (subSize) {
                 "sm" -> 18f
                 "lg" -> 30f
@@ -830,21 +996,18 @@ class PlayerActivity : ComponentActivity() {
     }
 
     private fun saveProgressNow(force: Boolean) {
+        val (season, episode) = playing ?: return
         if (directUrl.isNotBlank() || app.prefs.settings.value.incognito) return
         val sec = (exoPlayer.currentPosition / 1000L).toInt()
         if (sec <= 3) return
         if (!force && lastMarkedSec >= 0 && kotlin.math.abs(sec - lastMarkedSec) < 15) return
         lastMarkedSec = sec
-        lifecycleScope.launch {
-            app.api.markTime(itemId, sec, curSeason, curEpisode)
-        }
+        val id = itemId
+        app.pendingSave = app.appScope.launch { app.api.markTime(id, sec, season, episode) }
     }
 
     private fun finishCleanly() {
         saveProgressNow(force = true)
-        if (directUrl.isBlank() && app.prefs.settings.value.incognito) {
-            lifecycleScope.launch { app.api.clearItemHistory(itemId) }
-        }
         finish()
     }
 
@@ -854,6 +1017,25 @@ class PlayerActivity : ComponentActivity() {
             val code = event.keyCode
             val menuOpen = openMenu.value != PlayerMenu.NONE
             val resumeOpen = hudState.value.askResumeSec > 10
+            // A held button must not toggle over and over.
+            if (event.repeatCount > 0 && (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER ||
+                    code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            ) {
+                return true
+            }
+            // The next-episode card owns the remote while the bar is hidden.
+            val cardOpen = hudState.value.showNextCard && !chromeVisible.value && !menuOpen && !resumeOpen
+            if (cardOpen) {
+                when (code) {
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER,
+                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+                    -> return super.dispatchKeyEvent(event)
+                    KeyEvent.KEYCODE_BACK -> {
+                        cancelNext()
+                        return true
+                    }
+                }
+            }
 
             if (code == KeyEvent.KEYCODE_BACK) {
                 when {
@@ -959,6 +1141,8 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        app.playerClosed()
+        app.appScope.launch { app.api.prefetchStop() }
         afr.restore()
         leveler.release()
         exoPlayer.release()
@@ -1041,6 +1225,8 @@ class PlayerActivity : ComponentActivity() {
     }
 
     companion object {
+        private val SERIES_TYPES = setOf("serial", "tvshow", "docuserial")
+
         const val EXTRA_ITEM_ID = "item_id"
         const val EXTRA_TITLE = "title"
         const val EXTRA_ORIG_TITLE = "orig_title"

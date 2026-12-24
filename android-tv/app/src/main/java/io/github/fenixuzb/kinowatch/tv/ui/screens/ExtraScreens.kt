@@ -35,6 +35,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import io.github.fenixuzb.kinowatch.tv.core.TvPrefs
 import io.github.fenixuzb.kinowatch.tv.data.*
+import io.github.fenixuzb.kinowatch.tv.KinoWatchTvApp
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvActionButton
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvPosterCard
 import io.github.fenixuzb.kinowatch.tv.ui.theme.KwColors
@@ -60,9 +61,9 @@ fun SearchScreen(
         delay(380)
         searching = true
         error = null
-        runCatching { api.discoverSearch(q, 1) }
+        attempt { api.discoverSearch(q, 1) }
             .onSuccess { results = it }
-            .onFailure { error = it.message }
+            .onFailure { error = failureText(it) }
         searching = false
     }
 
@@ -138,13 +139,25 @@ fun WatchingScreen(
     var mode by remember { mutableStateOf("serials") } // "serials" | "history"
     var items by remember { mutableStateOf<List<DiscoverItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var shown by remember { mutableStateOf("") }
+    var retry by remember { mutableIntStateOf(0) }
+    val watchEpoch by KinoWatchTvApp.instance.watchEpoch.collectAsState()
 
-    LaunchedEffect(mode) {
-        loading = true
-        items = runCatching {
+    LaunchedEffect(mode, watchEpoch, retry) {
+        // Refreshing the same list keeps it, and the focus, on screen.
+        if (shown != mode) {
+            items = emptyList()
+            loading = true
+        }
+        error = null
+        attempt {
             if (mode == "serials") api.discoverWatching(true, "serials", 1)
             else api.discoverHistory(1)
-        }.getOrElse { emptyList() }
+        }.onSuccess {
+            items = it
+            shown = mode
+        }.onFailure { if (items.isEmpty()) error = failureText(it) }
         loading = false
     }
 
@@ -163,6 +176,8 @@ fun WatchingScreen(
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = KwColors.Accent)
             }
+        } else if (error != null) {
+            ListError(error!!) { retry++ }
         } else if (items.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("Список пока пуст", color = KwColors.TextMuted, fontSize = 16.sp)
@@ -197,16 +212,26 @@ fun CollectionsScreen(
     var items by remember { mutableStateOf<List<DiscoverItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
 
-    LaunchedEffect(Unit) {
+    var error by remember { mutableStateOf<String?>(null) }
+    var retry by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(retry) {
         loading = true
-        collections = runCatching { api.discoverCollections(1) }.getOrElse { emptyList() }
+        error = null
+        attempt { api.discoverCollections(1) }
+            .onSuccess { collections = it }
+            .onFailure { error = failureText(it) }
         loading = false
     }
 
-    LaunchedEffect(selected?.id) {
+    LaunchedEffect(selected?.id, retry) {
         val sel = selected ?: return@LaunchedEffect
         loading = true
-        items = runCatching { api.discoverCollectionItems(sel.id, 1) }.getOrElse { emptyList() }
+        error = null
+        items = emptyList()
+        attempt { api.discoverCollectionItems(sel.id, 1) }
+            .onSuccess { items = it }
+            .onFailure { error = failureText(it) }
         loading = false
     }
 
@@ -223,6 +248,8 @@ fun CollectionsScreen(
             }
             if (loading) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = KwColors.Accent) }
+            } else if (error != null) {
+                ListError(error!!) { retry++ }
             } else {
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 154.dp),
@@ -238,6 +265,8 @@ fun CollectionsScreen(
         } else {
             if (loading) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = KwColors.Accent) }
+            } else if (error != null) {
+                ListError(error!!) { retry++ }
             } else {
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 260.dp),
@@ -291,17 +320,29 @@ fun BookmarksScreen(
     var items by remember { mutableStateOf<List<DiscoverItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
 
-    LaunchedEffect(Unit) {
+    var error by remember { mutableStateOf<String?>(null) }
+    var retry by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(retry) {
         loading = true
-        folders = runCatching { api.discoverBookmarks() }.getOrElse { emptyList() }
-        if (folders.isNotEmpty()) selectedId = folders.first().id
+        error = null
+        attempt { api.discoverBookmarks() }
+            .onSuccess {
+                folders = it
+                if (selectedId.isBlank()) selectedId = it.firstOrNull()?.id.orEmpty()
+            }
+            .onFailure { error = failureText(it) }
         loading = false
     }
 
-    LaunchedEffect(selectedId) {
+    LaunchedEffect(selectedId, retry) {
         if (selectedId.isBlank()) return@LaunchedEffect
         loading = true
-        items = runCatching { api.discoverBookmarkItems(selectedId, 1) }.getOrElse { emptyList() }
+        error = null
+        items = emptyList()
+        attempt { api.discoverBookmarkItems(selectedId, 1) }
+            .onSuccess { items = it }
+            .onFailure { error = failureText(it) }
         loading = false
     }
 
@@ -323,6 +364,8 @@ fun BookmarksScreen(
 
         if (loading) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = KwColors.Accent) }
+        } else if (error != null) {
+            ListError(error!!) { retry++ }
         } else if (items.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("В этой папке пока пусто", color = KwColors.TextMuted, fontSize = 16.sp)
@@ -350,14 +393,25 @@ fun TvChannelsScreen(
     var channels by remember { mutableStateOf<List<TvChannel>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
 
-    LaunchedEffect(Unit) {
+    var error by remember { mutableStateOf<String?>(null) }
+    var retry by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(retry) {
         loading = true
-        channels = runCatching { api.discoverTV() }.getOrElse { emptyList() }
+        error = null
+        attempt { api.discoverTV() }
+            .onSuccess { channels = it }
+            .onFailure { error = failureText(it) }
         loading = false
     }
 
     if (loading) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = KwColors.Accent) }
+        return
+    }
+
+    error?.let {
+        ListError(it) { retry++ }
         return
     }
 
@@ -498,6 +552,29 @@ fun SettingsScreen(
                                 else -> "off"
                             }
                             prefs.update { it.copy(audioLeveler = next) }
+                        },
+                    )
+                },
+            )
+        }
+
+        // Read-ahead on storage
+        item {
+            SettingsCard(
+                title = "Догрузка серии на накопитель",
+                subtitle = "Качает серию наперёд, чтобы досмотреть без интернета. Просмотренное сразу удаляется, после выхода из плеера ничего не остаётся",
+                action = {
+                    TvActionButton(
+                        text = if (settings.prefetchGb > 0) "До ${settings.prefetchGb} ГБ" else "Выключено",
+                        active = settings.prefetchGb > 0,
+                        onClick = {
+                            val next = when (settings.prefetchGb) {
+                                0 -> 2
+                                2 -> 4
+                                4 -> 8
+                                else -> 0
+                            }
+                            prefs.update { it.copy(prefetchGb = next) }
                         },
                     )
                 },
@@ -709,5 +786,15 @@ private fun SettingsCard(
             Text(subtitle, color = KwColors.TextSecondary, fontSize = 12.5.sp)
         }
         action()
+    }
+}
+
+@Composable
+private fun ListError(message: String, onRetry: () -> Unit) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text(message, color = KwColors.Error, fontSize = 16.sp)
+            TvActionButton("Повторить", icon = Icons.Rounded.Refresh, primary = true, onClick = onRetry)
+        }
     }
 }

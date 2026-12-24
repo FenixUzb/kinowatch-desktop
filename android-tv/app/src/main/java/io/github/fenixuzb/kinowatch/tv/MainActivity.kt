@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import io.github.fenixuzb.kinowatch.tv.core.CoreState
+import io.github.fenixuzb.kinowatch.tv.data.attempt
 import io.github.fenixuzb.kinowatch.tv.data.DiscoverDetail
 import io.github.fenixuzb.kinowatch.tv.data.DiscoverEpisode
 import io.github.fenixuzb.kinowatch.tv.data.DiscoverItem
@@ -163,8 +164,16 @@ private fun TvRootScreen(
     // Check auth once Go core is ready
     LaunchedEffect(coreState) {
         if (coreState is CoreState.Ready) {
-            val st = runCatching { app.api.kpStatus() }.getOrNull()
-            loggedIn = st?.loggedIn == true
+            // No answer is not "signed out": ask again instead of showing sign-in.
+            while (true) {
+                val st = attempt { app.api.kpStatus() }.getOrNull()
+                if (st != null) {
+                    loggedIn = st.loggedIn
+                    break
+                }
+                if (authChecked) break
+                delay(1500)
+            }
             authChecked = true
         }
     }

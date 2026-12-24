@@ -94,6 +94,7 @@ data class PlayerHudState(
     val showSkipIntro: Boolean = false,
     val showSkipNote: Boolean = false,
     val showNextCard: Boolean = false,
+    val stopAfter: Int = 0,
     val askResumeSec: Int = 0,
     val centerOsd: String? = null,
     val error: String? = null,
@@ -118,6 +119,9 @@ fun PlayerChromeOverlay(
     chromeVisible: Boolean,
     openMenu: PlayerMenu,
     playFocusRequester: FocusRequester,
+    nextFocusRequester: FocusRequester,
+    onRetry: () -> Unit,
+    onCycleStopAfter: () -> Unit,
     onInteract: () -> Unit,
     onBack: () -> Unit,
     onTogglePlay: () -> Unit,
@@ -241,6 +245,10 @@ fun PlayerChromeOverlay(
         // Next Episode Countdown Card near end credits
         if (state.showNextCard && state.nextEpisode != null && state.error == null) {
             val ep = state.nextEpisode
+            // With the bar hidden the card takes the focus, so OK means "watch".
+            LaunchedEffect(chromeVisible) {
+                if (!chromeVisible) runCatching { nextFocusRequester.requestFocus() }
+            }
             val remSec = max(1, ((state.durationMs - state.positionMs) / 1000L).toInt())
             Column(
                 modifier = Modifier
@@ -266,7 +274,13 @@ fun PlayerChromeOverlay(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TvActionButton("Смотреть", icon = Icons.Rounded.PlayArrow, primary = true, onClick = onNextEpisode)
+                    TvActionButton(
+                        "Смотреть",
+                        icon = Icons.Rounded.PlayArrow,
+                        primary = true,
+                        modifier = Modifier.focusRequester(nextFocusRequester),
+                        onClick = onNextEpisode,
+                    )
                     TvActionButton("Отмена", onClick = onCancelNext)
                 }
             }
@@ -618,7 +632,18 @@ fun PlayerChromeOverlay(
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
                     Text(state.error, color = KwColors.Error, fontSize = 17.sp)
-                    TvActionButton("Назад", icon = Icons.AutoMirrored.Rounded.ArrowBack, primary = true, onClick = onBack)
+                    val retryFocus = remember { FocusRequester() }
+                    LaunchedEffect(Unit) { runCatching { retryFocus.requestFocus() } }
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        TvActionButton(
+                            "Повторить",
+                            icon = Icons.Rounded.Replay,
+                            primary = true,
+                            modifier = Modifier.focusRequester(retryFocus),
+                            onClick = onRetry,
+                        )
+                        TvActionButton("Назад", icon = Icons.AutoMirrored.Rounded.ArrowBack, onClick = onBack)
+                    }
                 }
             }
         }
@@ -636,6 +661,7 @@ fun PlayerChromeOverlay(
                 onSelectSpeed = { onSelectSpeed(it); onOpenMenu(PlayerMenu.NONE) },
                 onSelectZoom = { onSelectZoom(it); onOpenMenu(PlayerMenu.NONE) },
                 onSelectEpisode = { onSelectEpisode(it); onOpenMenu(PlayerMenu.NONE) },
+                onCycleStopAfter = onCycleStopAfter,
             )
         }
     }
@@ -917,6 +943,7 @@ private fun PlayerMenuModal(
     onSelectSpeed: (Float) -> Unit,
     onSelectZoom: (Int) -> Unit,
     onSelectEpisode: (DiscoverEpisode) -> Unit,
+    onCycleStopAfter: () -> Unit,
 ) {
     val firstFocus = remember(menu) { FocusRequester() }
     LaunchedEffect(menu) { runCatching { firstFocus.requestFocus() } }
@@ -1048,6 +1075,16 @@ private fun PlayerMenuModal(
                 }
 
                 PlayerMenu.EPISODES -> {
+                    MenuRowItem(
+                        title = when (state.stopAfter) {
+                            0 -> "Серии идут подряд"
+                            1 -> "Стоп после этой серии"
+                            else -> "Стоп через ${state.stopAfter} серии"
+                        },
+                        subtitle = "Нажмите, чтобы изменить",
+                        selected = false,
+                        onClick = onCycleStopAfter,
+                    )
                     val seasons = remember(state.episodes) { state.episodes.map { it.season }.distinct().sorted() }
                     var selSeason by remember { mutableIntStateOf(state.currentSeason.takeIf { it in seasons } ?: seasons.firstOrNull() ?: 1) }
                     if (seasons.size > 1) {

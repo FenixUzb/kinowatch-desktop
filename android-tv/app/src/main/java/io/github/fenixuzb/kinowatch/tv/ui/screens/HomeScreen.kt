@@ -29,6 +29,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import io.github.fenixuzb.kinowatch.tv.data.DiscoverItem
 import io.github.fenixuzb.kinowatch.tv.data.KinoApi
+import io.github.fenixuzb.kinowatch.tv.data.attempt
+import io.github.fenixuzb.kinowatch.tv.data.failureText
+import io.github.fenixuzb.kinowatch.tv.KinoWatchTvApp
+import kotlinx.coroutines.CoroutineStart
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvActionButton
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvPosterCard
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvRatingRow
@@ -62,30 +66,37 @@ fun HomeScreen(
     var loading by remember(category) { mutableStateOf(shelves.isEmpty()) }
     var error by remember(category) { mutableStateOf<String?>(null) }
     var reloadNonce by remember { mutableIntStateOf(0) }
+    val watchEpoch by KinoWatchTvApp.instance.watchEpoch.collectAsState()
     var focusedHero by remember(category) {
         mutableStateOf(shelves.firstOrNull()?.items?.firstOrNull())
     }
 
-    LaunchedEffect(category, reloadNonce) {
+    LaunchedEffect(category, reloadNonce, watchEpoch) {
         val cached = if (reloadNonce == 0) cache[category] else null
         if (cached != null && cached.isNotEmpty()) {
             shelves = cached
             if (focusedHero == null) focusedHero = cached.first().items.firstOrNull()
             loading = false
-            return@LaunchedEffect
+            // Something was watched since: refresh in place, keep what is shown.
+            if (shelfEpochs[category] == watchEpoch) return@LaunchedEffect
+        } else {
+            loading = true
+            error = null
         }
-        loading = true
-        error = null
-        try {
-            val loaded = loadCategoryShelves(api, category)
-            shelves = loaded
-            cache[category] = loaded
-            focusedHero = loaded.firstOrNull()?.items?.firstOrNull()
-        } catch (t: Throwable) {
-            error = t.message ?: "Не удалось загрузить витрину kino.watch"
-        } finally {
-            loading = false
-        }
+        attempt { loadCategoryShelves(api, category) }
+            .onSuccess { (loaded, complete) ->
+                if (complete || shelves.isEmpty()) {
+                    shelves = loaded
+                    if (focusedHero == null) focusedHero = loaded.firstOrNull()?.items?.firstOrNull()
+                }
+                // A partial result is shown but fetched again next time.
+                if (complete) {
+                    cache[category] = loaded
+                    shelfEpochs[category] = watchEpoch
+                }
+            }
+            .onFailure { if (shelves.isEmpty()) error = failureText(it) }
+        loading = false
     }
 
     if (loading && shelves.isEmpty()) {
@@ -317,11 +328,18 @@ private fun HeroBanner(
     }
 }
 
-private suspend fun loadCategoryShelves(api: KinoApi, cat: HomeCategory): List<ShelfData> = coroutineScope {
-    suspend fun safe(block: suspend () -> List<DiscoverItem>): List<DiscoverItem> =
-        runCatching { block() }.getOrElse { emptyList() }
+private val shelfEpochs = mutableMapOf<HomeCategory, Int>()
 
-    val continueDeferred = async {
+/** The shelves, and whether every one of them loaded. */
+private suspend fun loadCategoryShelves(api: KinoApi, cat: HomeCategory): Pair<List<ShelfData>, Boolean> = coroutineScope {
+    var failure: Throwable? = null
+    suspend fun safe(block: suspend () -> List<DiscoverItem>): List<DiscoverItem> =
+        attempt { block() }.getOrElse {
+            failure = it
+            emptyList()
+        }
+
+    val continueDeferred = async(start = CoroutineStart.LAZY) {
         val hist = safe { api.discoverHistory(1) }
         val watch = safe { api.discoverWatching(true, "serials", 1) }
         val seen = HashSet<String>()
@@ -333,7 +351,7 @@ private suspend fun loadCategoryShelves(api: KinoApi, cat: HomeCategory): List<S
         }
     }
 
-    when (cat) {
+    val shelves = when (cat) {
         HomeCategory.MOVIES -> {
             val hot = async { safe { api.discoverTop("hot", "movie", 1) } }
             val fresh = async { safe { api.discoverTop("fresh", "movie", 1) } }
@@ -418,4 +436,6 @@ private suspend fun loadCategoryShelves(api: KinoApi, cat: HomeCategory): List<S
             )
         }
     }.filter { it.items.isNotEmpty() }
+    failure?.let { if (shelves.isEmpty()) throw it }
+    shelves to (failure == null)
 }

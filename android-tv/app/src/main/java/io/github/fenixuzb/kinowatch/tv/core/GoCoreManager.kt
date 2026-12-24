@@ -2,6 +2,7 @@ package io.github.fenixuzb.kinowatch.tv.core
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
@@ -12,6 +13,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.BufferedReader
@@ -52,11 +55,33 @@ class GoCoreManager(
 
     @Synchronized
     fun stop() {
-        runCatching { process?.destroy() }
-        process = null
+        val running = process
+        process = null // first, so that its exit is not taken for a crash
+        runCatching { running?.destroy() }
     }
 
-    suspend fun ensureRunning(): Boolean {
+    private val starting = Mutex()
+    private var revivals = 0
+    private var lastRevival = 0L
+
+    suspend fun ensureRunning(): Boolean = starting.withLock { startCore() }
+
+    // The system may kill the helper to free memory; bring it back without
+    // taking the screen away, a few times at most.
+    private suspend fun revive(dead: Process) {
+        if (process !== dead || _state.value !is CoreState.Ready) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastRevival > 60_000) revivals = 0
+        if (revivals >= 3) {
+            _state.value = CoreState.Error("Локальное ядро KinoWatch постоянно завершается")
+            return
+        }
+        lastRevival = now
+        delay(500L shl revivals++)
+        ensureRunning()
+    }
+
+    private suspend fun startCore(): Boolean {
         val current = process
         if (current != null && isProcessAlive(current) && probeHealth(baseUrl)) {
             if (_state.value !is CoreState.Ready) {
@@ -72,7 +97,7 @@ class GoCoreManager(
             return true
         }
 
-        _state.value = CoreState.Starting
+        if (_state.value !is CoreState.Ready) _state.value = CoreState.Starting
         return try {
             val bin = File(context.applicationInfo.nativeLibraryDir, "libkinowatch.so")
             if (!bin.exists()) {
@@ -124,6 +149,8 @@ class GoCoreManager(
                 } catch (t: Throwable) {
                     Log.w(TAG, "Core stream closed: ${t.message}")
                 }
+                runCatching { proc.waitFor() }
+                revive(proc)
             }
 
             // Wait up to 8s for READY signal or /api/health
