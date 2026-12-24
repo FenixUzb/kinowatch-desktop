@@ -30,6 +30,8 @@ import {
   User as UserIcon,
   WifiOff,
   X,
+  Sparkles,
+  Users,
 } from "lucide-react";
 import { useApp } from "./store";
 import { api, type KPStatus, type KPUser, type RAMStats } from "./api";
@@ -54,6 +56,9 @@ import { ProfilePage } from "./pages/Profile";
 import { Avatar } from "./components/Avatar";
 import { AudioMenuModal } from "./components/AudioMenuModal";
 import { QuickSearch } from "./components/QuickSearch";
+import { PickDialog } from "./components/PickDialog";
+import { DevicesDialog } from "./components/DevicesDialog";
+import { RoomHost } from "./components/RoomHost";
 import { Toasts } from "./components/Toasts";
 
 // legacyPage moved into the router (pushRoute needs it to compare RENDERED
@@ -117,6 +122,8 @@ export default function App() {
   const [homeTab, setHomeTab] = useState<HomeTabKey>("tab_movies");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [quickSearchOpen, setQuickSearchOpen] = useState(false);
+  const [pickOpen, setPickOpen] = useState(false);
+  const [devicesOpen, setDevicesOpen] = useState(false);
   const [ramStats, setRamStats] = useState<RAMStats | null>(null);
   const [hasNewWatching, setHasNewWatching] = useState(false);
   const [ambientPoster, setAmbientPoster] = useState("");
@@ -377,6 +384,13 @@ export default function App() {
           )}
           <div className="space-y-0.5">
             <DrawerItem
+              label="Что посмотреть?"
+              icon={<Sparkles className="h-4 w-4" />}
+              active={false}
+              compact={compact}
+              onClick={() => setPickOpen(true)}
+            />
+            <DrawerItem
               label="Каталог и фильтры"
               icon={<LayoutGrid className="h-4 w-4" />}
               active={page === "discover"}
@@ -444,6 +458,13 @@ export default function App() {
               active={page === "download"}
               compact={compact}
               onClick={() => navigate("download")}
+            />
+            <DrawerItem
+              label="Устройства и просмотр вместе"
+              icon={<Users className="h-4 w-4" />}
+              active={false}
+              compact={compact}
+              onClick={() => setDevicesOpen(true)}
             />
             <DrawerItem
               label="Настройки"
@@ -854,6 +875,17 @@ export default function App() {
         onClose={() => setQuickSearchOpen(false)}
         onPick={(it) => pushRoute({ page: "discover", itemId: it.id })}
       />
+      {pickOpen && (
+        <PickDialog
+          onClose={() => setPickOpen(false)}
+          onPick={(itemId) => {
+            setPickOpen(false);
+            pushRoute({ page: "discover", itemId });
+          }}
+        />
+      )}
+      {devicesOpen && <DevicesDialog onClose={() => setDevicesOpen(false)} />}
+      <RoomHost />
       <Toasts />
       </div>
     </div>

@@ -20,6 +20,8 @@ import {
   Volume2,
   VolumeX,
   X,
+  Sparkles,
+  Users,
 } from "lucide-react";
 import {
   PlayerIconBack,
@@ -39,6 +41,11 @@ import {
 import { api, imgURL, isNavigationAbort, type PrefetchStatus, SkipSegment, type StreamSubtitle } from "../api";
 import { skipIntroMode } from "../lib/skip";
 import { wantsPrefetch } from "../lib/prefetch";
+import { previewLevelUrl, SeekFrames } from "../lib/seekFrames";
+import { Enhancer, ENHANCE_LABELS, type EnhanceMode } from "../lib/enhance";
+import { useRoomPlayer } from "../lib/useRoomPlayer";
+import { room } from "../lib/room";
+import { DevicesDialog } from "./DevicesDialog";
 import { consumeOrFetchStream, invalidateFeedCache, invalidateStreamCache, prefetchStream } from "../lib/ramCache";
 import { readPrefs, usePrefs, type LevelerMode, type StatsMode } from "../lib/prefs";
 import { useI18n } from "../i18n";
@@ -91,6 +98,8 @@ const ZOOM_MODES: { id: ZoomMode; label: string; hint: string }[] = [
   { id: "fill", label: "Растянуть", hint: "Точно по границам экрана" },
 ];
 
+const ENHANCE_CYCLE: EnhanceMode[] = ["off", "film", "anime"];
+
 const LEVELER_CYCLE: LevelerMode[] = ["off", "light", "strong"];
 const LEVELER_LABELS: Record<LevelerMode, string> = {
   off: "Выкл",
@@ -104,6 +113,7 @@ interface TitlePrefs {
   subtitle?: string; // "off" or normalized sub identity
   zoom?: ZoomMode;
   zoomPct?: number;
+  enhance?: EnhanceMode;
 }
 
 // Persisted player preferences in localStorage.
@@ -604,6 +614,11 @@ export function Player({
   // callbacks (which capture a stale render).
   const [resumeAt, setResumeAt] = useState(0);
   const [askResume, setAskResume] = useState(false);
+  const [devicesOpen, setDevicesOpen] = useState(false);
+  const [enhance, setEnhance] = useState<EnhanceMode>("off");
+  const enhanceRef = useRef<HTMLCanvasElement>(null);
+  const framesRef = useRef<SeekFrames | null>(null);
+  const [, setFrameCount] = useState(0);
   const resumeRef = useRef(0);
 
   // Unified subtitle list (external API VTT tracks + embedded HLS subtitle tracks).
@@ -1546,6 +1561,7 @@ export function Player({
       const inSelectOrInput =
         target && (target.tagName === "SELECT" || (target.tagName === "INPUT" && (target as HTMLInputElement).type !== "range"));
 
+      if (devicesOpen) return; // the dialog has the keyboard
       if (e.key === "Escape") {
         if (showHelp) {
           setShowHelp(false);
@@ -1564,7 +1580,7 @@ export function Player({
           exitFs();
           return;
         }
-        onClose();
+        closeRef.current();
         return;
       }
       if (inSelectOrInput || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1846,6 +1862,59 @@ export function Player({
     };
   }, [stopHold2x]);
 
+  // ---- watching together ----------------------------------------------------
+  const { snap: together, start: startInRoom } = useRoomPlayer({
+    enabled: !directPlayUrl,
+    video: videoRef,
+    loaded: playbackKey,
+    id,
+    season,
+    episode,
+    title: title || heading,
+    type: mediaType,
+    rate,
+    setRate,
+    holding: boost2x,
+    change: onChangeEpisode,
+    close: onClose,
+  });
+  const roomStartRef = useRef(startInRoom);
+  roomStartRef.current = startInRoom;
+  const inRoom = together.joined && !directPlayUrl;
+  const inRoomRef = useRef(inRoom);
+  inRoomRef.current = inRoom;
+  useEffect(() => {
+    if (inRoom) setAskResume(false); // the room knows where to go on
+  }, [inRoom]);
+  const closeRef = useRef(onClose);
+  closeRef.current = () => {
+    if (inRoomRef.current) room.leave();
+    onClose();
+  };
+
+  // ---- sharper picture ------------------------------------------------------
+  useEffect(() => {
+    const video = videoRef.current;
+    const canvas = enhanceRef.current;
+    if (enhance === "off" || !video || !canvas) return;
+    const fail = (reason: string) => {
+      setEnhance("off"); // not saved: another time it may keep up
+      showActionOsd(reason);
+    };
+    try {
+      const enhancer = new Enhancer(video, canvas, enhance, fail);
+      return () => enhancer.destroy();
+    } catch (e: any) {
+      fail(e?.message || "Видеокарта не поддерживает улучшение");
+    }
+  }, [enhance, showActionOsd]);
+
+  const cycleEnhance = () => {
+    const next = ENHANCE_CYCLE[(ENHANCE_CYCLE.indexOf(enhance) + 1) % ENHANCE_CYCLE.length];
+    setEnhance(next);
+    writeTitlePrefs(id, { enhance: next });
+  };
+
   // ---- load the episode (fresh hls per episode) -----------------------------
   useEffect(() => {
     let alive = true;
@@ -1899,6 +1968,7 @@ export function Player({
     setDlState("idle");
     prefetchedNextRef.current = "";
     setAskResume(false);
+    setEnhance(directPlayUrl ? "off" : savedPrefs.enhance || "off");
     lastMark.current = -1;
     resumeRef.current = 0;
 
@@ -1906,6 +1976,7 @@ export function Player({
     // first (the <video> has no autoPlay, so it stays paused until the choice).
     const maybeStart = () => {
       playbackKey.current = { id, season, episode };
+      if (roomStartRef.current(resumeRef.current > 10 ? resumeRef.current : 0)) return;
       if (!directPlayUrl && resumeRef.current > 10) setAskResume(true);
       else void video.play().catch(() => {});
     };
@@ -2250,6 +2321,8 @@ export function Player({
       markRef.current(true, !videoRef.current, video); // still bound to the episode that actually played
       playbackKey.current = null;
       alive = false;
+      framesRef.current?.destroy();
+      framesRef.current = null;
       if (hls) hls.destroy();
       hlsRef.current = null;
       video.pause();
@@ -2317,10 +2390,24 @@ export function Player({
     return { time: ratio * duration, pct: ratio * 100 };
   };
 
+  const seekFrame = (time: number): HTMLCanvasElement | null => framesRef.current?.get(time) || null;
+  const wantFrame = (time: number) => {
+    if (directPlayUrl) return;
+    if (!framesRef.current) {
+      const src = previewLevelUrl(hlsRef.current?.levels as any);
+      if (!src) return;
+      framesRef.current = new SeekFrames(src, () => setFrameCount((n) => n + 1));
+    }
+    framesRef.current.request(time);
+  };
+
   const onSeekHoverMove = (clientX: number) => {
     hoverSeekRef.current = true;
     const pos = seekPositionFromClientX(clientX);
-    if (pos) setSeekHover(pos);
+    if (pos) {
+      setSeekHover(pos);
+      wantFrame(pos.time);
+    }
     showChrome();
   };
 
@@ -2340,6 +2427,7 @@ export function Player({
     seek(val);
     if (scrubbingRef.current) {
       setScrubTime(val);
+      wantFrame(val);
     } else if (hoverSeekRef.current) {
       setSeekHover({
         time: val,
@@ -2417,7 +2505,9 @@ export function Player({
       const level = hls.levels?.[hls.loadLevel] as any;
       const video: string = level?.uri || level?.url?.[0] || "";
       if (!video) return;
-      const wanted = wantsPrefetch({
+      // A guest's phone must not fill the memory of the computer it watches through.
+      const guest = inRoomRef.current && !/^(localhost|127\.|\[::1\])/.test(window.location.hostname);
+      const wanted = !guest && wantsPrefetch({
         mode: prefsRef.current.prefetchMode,
         forced: prefetchForcedRef.current,
         playedSec,
@@ -2765,7 +2855,7 @@ export function Player({
 
   const handleClose = () => {
     if (enteredNativeFsRef.current) exitFs();
-    onClose();
+    closeRef.current();
   };
 
   return (
@@ -2803,6 +2893,30 @@ export function Player({
             />
           ))}
         </video>
+
+        {enhance !== "off" && (
+          <canvas
+            key={enhance}
+            ref={enhanceRef}
+            data-testid="enhance"
+            aria-hidden="true"
+            className={`pointer-events-none absolute inset-0 h-full w-full transition-transform duration-200 ${videoFitClass}`}
+            style={videoTransformStyle}
+          />
+        )}
+
+        {inRoom && (chrome || !together.online) && (
+          <div role="status" className="kw-p-osd pointer-events-none absolute left-1/2 top-7 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full px-4 py-1.5 text-xs font-medium text-white">
+            <Users className="h-3.5 w-3.5 text-[#7FBCFF]" />
+            {together.online ? `Вместе · ${together.state?.members.length || 1}` : together.error || "Нет связи с комнатой"}
+          </div>
+        )}
+        {devicesOpen && (
+          <DevicesDialog
+            source={{ id, season, episode, position: () => videoRef.current?.currentTime || 0, onSent: () => closeRef.current() }}
+            onClose={() => setDevicesOpen(false)}
+          />
+        )}
 
         {/* Crisp shutter flash feedback when capturing a full-resolution frame */}
         {shutterFlash && (
@@ -3287,6 +3401,7 @@ export function Player({
                   ? { time: seekHover.time, pct: seekHover.pct }
                   : null;
             const expanded = activeTip !== null;
+            const frame = activeTip ? seekFrame(activeTip.time) : null;
 
             return (
               <div
@@ -3300,9 +3415,18 @@ export function Player({
                     role="tooltip"
                     data-testid="seek-tooltip"
                     className="kw-p-osd kw-num pointer-events-none absolute bottom-full z-30 mb-2.5 -translate-x-1/2 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-semibold text-white shadow-xl"
-                    style={{ left: `clamp(30px, ${activeTip.pct}%, calc(100% - 30px))` }}
+                    style={{ left: `clamp(${frame ? 124 : 30}px, ${activeTip.pct}%, calc(100% - ${frame ? 124 : 30}px))` }}
                   >
-                    {fmtTime(activeTip.time)}
+                    {frame && (
+                      <span
+                        data-testid="seek-frame"
+                        className="-mx-1 mb-1 mt-0.5 block overflow-hidden rounded-md"
+                        ref={(el) => {
+                          if (el && el.firstChild !== frame) el.replaceChildren(frame);
+                        }}
+                      />
+                    )}
+                    <span className="block text-center">{fmtTime(activeTip.time)}</span>
                   </div>
                 )}
 
@@ -4082,6 +4206,31 @@ export function Player({
                           <span className="text-[11px] font-semibold text-[#7FBCFF]">
                             {(prefetchForced ?? !!prefetch?.active) ? "Вкл" : "Выкл"}
                           </span>
+                        </button>
+                      )}
+                      {!directPlayUrl && (
+                        <button type="button" onClick={cycleEnhance} className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-[13px] text-white/85 transition hover:bg-white/8 hover:text-white">
+                          <span className="flex min-w-0 items-center gap-2.5">
+                            <Sparkles className="h-4 w-4 shrink-0 text-[#7FBCFF]" />
+                            <span className="min-w-0">
+                              <span className="block truncate">Улучшение картинки</span>
+                              <span className="block truncate text-[10.5px] text-white/50">Для старых сериалов и аниме, на видеокарте</span>
+                            </span>
+                          </span>
+                          <span className="shrink-0 text-[11px] font-semibold text-[#7FBCFF]">{ENHANCE_LABELS[enhance]}</span>
+                        </button>
+                      )}
+                      {!directPlayUrl && typeof api.devices === "function" && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenMenu(null);
+                            setDevicesOpen(true);
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] text-white/85 transition hover:bg-white/8 hover:text-white"
+                        >
+                          <Users className="h-4 w-4 text-[#7FBCFF]" />
+                          <span>На телевизор · Смотреть вместе</span>
                         </button>
                       )}
                       <button
