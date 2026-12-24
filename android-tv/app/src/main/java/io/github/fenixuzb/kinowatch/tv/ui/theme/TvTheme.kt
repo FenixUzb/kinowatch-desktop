@@ -1,8 +1,11 @@
 package io.github.fenixuzb.kinowatch.tv.ui.theme
 
+import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -10,7 +13,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.node.DelegatableNode
+import io.github.fenixuzb.kinowatch.tv.ui.PHONE
 import androidx.compose.ui.unit.sp
 
 /** Neutral dark glass; the only colour comes from the artwork on the screen (see Ambient). */
@@ -63,6 +70,20 @@ fun KinoWatchTvTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = DarkScheme,
         // Material's body text is set wide apart; on a TV that reads as loose.
-        content = { ProvideTextStyle(LocalTextStyle.current.copy(letterSpacing = 0.1.sp), content) },
+        content = {
+            CompositionLocalProvider(
+                LocalContentColor provides KwColors.TextPrimary,
+                // Material shades whatever has the focus; with a remote the glass already shows it.
+                LocalIndication provides if (PHONE) LocalIndication.current else NoShade,
+                LocalTextStyle provides LocalTextStyle.current.copy(letterSpacing = 0.1.sp),
+                content = content,
+            )
+        },
     )
+}
+
+private object NoShade : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode = object : Modifier.Node() {}
+    override fun equals(other: Any?) = other === this
+    override fun hashCode() = 0
 }
