@@ -301,3 +301,61 @@ func TestPrefetchFollowsThePlayerAndDeletesWhatWasWatched(t *testing.T) {
 		t.Fatalf("cache directory left behind: %v", err)
 	}
 }
+
+func TestFollowThroughTheHandlersIgnoresSubtitles(t *testing.T) {
+	const master = "https://cdn.example.com/master.m3u8"
+	s := &Server{hlsKey: randomKey(32), hlsSem: make(chan struct{}, 6), settings: &settingsStore{}}
+	s.hlsClientCached = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		body, ctype := strings.Repeat("v", 64), "video/mp2t"
+		switch {
+		case strings.HasSuffix(r.URL.Path, "master.m3u8"):
+			body, ctype = "#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,URI=\"s/index.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv/index.m3u8\n", "application/vnd.apple.mpegurl"
+		case strings.HasSuffix(r.URL.Path, ".m3u8"):
+			body, ctype = vod(4), "application/vnd.apple.mpegurl"
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK, ContentLength: int64(len(body)),
+			Header: http.Header{"Content-Type": {ctype}},
+			Body:   io.NopCloser(strings.NewReader(body)), Request: r,
+		}, nil
+	})}
+	t.Setenv("KINOWATCH_PREFETCH_MB", "0") // as on a TV
+	t.Setenv("TMPDIR", t.TempDir())
+	t.Setenv("TMP", t.TempDir())
+	s.prefetch = newPrefetcher(s.fetchSegment, s.prefetchLimit)
+	defer s.prefetch.stop()
+
+	links := func(link string) []string {
+		w := httptest.NewRecorder()
+		s.handleHLSProxy(w, httptest.NewRequest(http.MethodGet, link, nil))
+		var out []string
+		for _, line := range strings.Split(w.Body.String(), "\n") {
+			if i := strings.Index(line, "/api/hls?"); i >= 0 {
+				out = append(out, strings.TrimSuffix(line[i:], `"`))
+			}
+		}
+		return out
+	}
+	lists := links(s.proxiedHLSURL(master))
+	if len(lists) != 2 {
+		t.Fatalf("master links = %v", lists)
+	}
+	subs, video := links(lists[0]), links(lists[1])
+
+	w := httptest.NewRecorder()
+	s.handlePrefetch(w, httptest.NewRequest(http.MethodPost, "/api/hls/prefetch",
+		strings.NewReader(`{"follow":true,"limitMb":16}`)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("follow: HTTP %d %s", w.Code, w.Body)
+	}
+	links(video[1]) // [0] is the init segment
+	waitStatus(t, s.prefetch, func(st prefetchStatus) bool { return st.Complete })
+	held := s.prefetch.status().Bytes
+	links(subs[1])
+	s.prefetch.mu.Lock()
+	followed := strings.Join(s.prefetch.lists, ",")
+	s.prefetch.mu.Unlock()
+	if st := s.prefetch.status(); st.Bytes != held || !st.Complete || followed != "https://cdn.example.com/v/index.m3u8" {
+		t.Fatalf("a subtitle request disturbed the video read-ahead: %d -> %+v", held, st)
+	}
+}

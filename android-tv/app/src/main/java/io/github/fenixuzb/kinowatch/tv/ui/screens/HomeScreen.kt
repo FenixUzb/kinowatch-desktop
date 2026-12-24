@@ -32,7 +32,6 @@ import io.github.fenixuzb.kinowatch.tv.data.KinoApi
 import io.github.fenixuzb.kinowatch.tv.data.attempt
 import io.github.fenixuzb.kinowatch.tv.data.failureText
 import io.github.fenixuzb.kinowatch.tv.KinoWatchTvApp
-import kotlinx.coroutines.CoroutineStart
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvActionButton
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvPosterCard
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvRatingRow
@@ -339,11 +338,11 @@ private suspend fun loadCategoryShelves(api: KinoApi, cat: HomeCategory): Pair<L
             emptyList()
         }
 
-    val continueDeferred = async(start = CoroutineStart.LAZY) {
+    suspend fun continueWatching(): List<DiscoverItem> {
         val hist = safe { api.discoverHistory(1) }
         val watch = safe { api.discoverWatching(true, "serials", 1) }
         val seen = HashSet<String>()
-        buildList {
+        return buildList {
             for (it in hist + watch) {
                 if (seen.add(it.id)) add(it)
                 if (size >= 14) break
@@ -359,9 +358,10 @@ private suspend fun loadCategoryShelves(api: KinoApi, cat: HomeCategory): Pair<L
             val uhd = async { safe { api.discoverItems(type = "4k", sort = "updated-") } }
             val kp = async { safe { api.discoverItems(type = "movie", kpFrom = 7.5, sort = "rating-") } }
             val imdb = async { safe { api.discoverItems(type = "movie", imdbFrom = 7.5, sort = "rating-") } }
+            val seen = async { continueWatching() }
             listOf(
                 ShelfData("hot_movies", "Сейчас в тренде", hot.await()),
-                ShelfData("continue_movies", "Продолжить просмотр", continueDeferred.await(), isContinue = true),
+                ShelfData("continue_movies", "Продолжить просмотр", seen.await(), isContinue = true),
                 ShelfData("fresh_movies", "Новые фильмы", fresh.await()),
                 ShelfData("popular_movies", "Популярные фильмы", popular.await()),
                 ShelfData("4k_movies", "Фильмы 4K UHD", uhd.await()),
@@ -376,9 +376,10 @@ private suspend fun loadCategoryShelves(api: KinoApi, cat: HomeCategory): Pair<L
             val popular = async { safe { api.discoverTop("popular", "serial", 1) } }
             val kp = async { safe { api.discoverItems(type = "serial", kpFrom = 7.5, sort = "rating-") } }
             val imdb = async { safe { api.discoverItems(type = "serial", imdbFrom = 7.5, sort = "rating-") } }
+            val seen = async { continueWatching() }
             listOf(
                 ShelfData("hot_serials", "Сериалы в тренде", hot.await()),
-                ShelfData("continue_serials", "Продолжить просмотр", continueDeferred.await(), isContinue = true),
+                ShelfData("continue_serials", "Продолжить просмотр", seen.await(), isContinue = true),
                 ShelfData("fresh_serials", "Новые сериалы", fresh.await()),
                 ShelfData("popular_serials", "Популярные сериалы", popular.await()),
                 ShelfData("kp_serials", "Лучшие по КиноПоиску", kp.await()),
