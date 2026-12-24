@@ -106,8 +106,8 @@ func TestPrefetchReadsToTheEndAndSurvivesOffline(t *testing.T) {
 
 	p.update([]string{prefetchList}, 25)
 	st := waitStatus(t, p, func(st prefetchStatus) bool { return st.Complete })
-	if st.AheadSec != 35 || st.Bytes != 500 {
-		t.Fatalf("status = %+v, want 35 s ahead and 500 bytes", st)
+	if st.AheadSec != 35 || st.UntilSec != 60 || st.Bytes != 500 {
+		t.Fatalf("status = %+v, want 35 s ahead, up to 60, and 500 bytes", st)
 	}
 	if cdn.count(segURL("sega.ts")) != 0 || cdn.count(segURL("segb.ts")) != 0 {
 		t.Fatal("downloaded what was already played")

@@ -39,6 +39,7 @@ data class DiscoverItem(
     val season: Int = 0,
     val episode: Int = 0,
     val inWatchlist: Boolean = false,
+    val watchedAt: Long = 0, // unix seconds, in the history only
 )
 
 data class DiscoverEpisode(
@@ -156,5 +157,16 @@ data class RemoteCommand(
     val position: Double = 0.0,
     val value: String = "",
 )
+
+/** One page of a list, and whether the next one has anything. */
+data class Page<T>(val items: List<T>, val hasMore: Boolean)
+
+data class NamedRef(val id: String, val title: String)
+
+/** Another KinoWatch at home, see internal/gui/remote.go. */
+data class HomeDevice(val addr: String, val name: String, val tv: Boolean, val paired: Boolean, val online: Boolean)
+
+/** How much of the film is on this device already. */
+data class ReadAhead(val untilSec: Double, val bytes: Long, val active: Boolean, val complete: Boolean, val capped: Boolean)
 
 data class RemoteAccess(val port: Int, val path: String)

@@ -540,7 +540,12 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 	var found []deviceView
 	if r.URL.Query().Get("scan") == "1" {
 		slots := make(chan struct{}, 64)
-		for _, addr := range scanAddrs(localLANIPs()) {
+		own := localLANIPs()
+		// Android hides the interfaces from Go, so its app names its own address.
+		if ip := net.ParseIP(r.URL.Query().Get("ip")).To4(); ip != nil && ip.IsPrivate() {
+			own = []string{ip.String()}
+		}
+		for _, addr := range scanAddrs(own) {
 			if slices.ContainsFunc(known, func(d pairedDevice) bool { return d.Addr == addr }) {
 				continue
 			}

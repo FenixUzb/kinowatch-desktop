@@ -14,6 +14,7 @@ import io.github.fenixuzb.kinowatch.tv.player.PlayerActivity
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -24,6 +25,9 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import java.net.Inet4Address
 import java.util.UUID
+
+/** Another device's room this one has joined. */
+data class JoinedRoom(val addr: String, val name: String)
 
 /** The open player, as the phone and the room see it. */
 interface RemotePlayer {
@@ -46,6 +50,13 @@ class RemoteLink(private val app: KinoWatchTvApp) : Application.ActivityLifecycl
     private val started = MutableStateFlow(0)
     private var top: Activity? = null
     private var active = false
+    private var host = "" // whose room it is; "" = our own
+    private val joinedRoom = MutableStateFlow<JoinedRoom?>(null)
+    private val peopleHere = MutableStateFlow<Int?>(null)
+    val joined: StateFlow<JoinedRoom?> = joinedRoom
+
+    /** How many are in the room; null = it does not answer. */
+    val people: StateFlow<Int?> = peopleHere
     private var handledOpen = -1L
     private val sending = Mutex()
     private var unsent = 0 // reports on their way: the room's word on us is out of date
@@ -68,21 +79,29 @@ class RemoteLink(private val app: KinoWatchTvApp) : Application.ActivityLifecycl
                 .collectLatest { on -> if (on != null) attempt { app.api.setRemoteAccess(on) } }
         }
         app.appScope.launch {
-            combine(enabled, ready, started) { on, up, screens -> on && up && screens > 0 }.distinctUntilChanged()
-                .collectLatest { on ->
-                    active = on
-                    if (!on) return@collectLatest
-                    try {
-                        coroutineScope {
-                            launch { takeCommands() }
-                            launch { listenToRoom() }
-                        }
-                    } finally {
-                        active = false
-                        leaveRoom()
+            combine(enabled, ready, started, joinedRoom) { on, up, screens, room ->
+                if (!up || screens == 0 || (!on && room == null)) null else on to room?.addr.orEmpty()
+            }.distinctUntilChanged().collectLatest { mode ->
+                if (mode == null) return@collectLatest
+                val (on, addr) = mode
+                if (host != addr) handledOpen = -1 // the numbers of another room
+                host = addr
+                active = true
+                try {
+                    coroutineScope {
+                        if (on) launch { takeCommands() }
+                        launch { listenToRoom() }
                     }
+                } finally {
+                    active = false
+                    leaveRoom()
                 }
+            }
         }
+    }
+
+    fun join(room: JoinedRoom?) {
+        joinedRoom.value = room
     }
 
     fun attach(p: RemotePlayer) {
@@ -114,7 +133,8 @@ class RemoteLink(private val app: KinoWatchTvApp) : Application.ActivityLifecycl
 
     private suspend fun listenToRoom() {
         while (true) {
-            val state = attempt { app.api.roomPoll(member, clock.state?.rev ?: -1) }.getOrNull()
+            val state = attempt { app.api.roomPoll(host, member, clock.state?.rev ?: -1) }.getOrNull()
+            peopleHere.value = state?.members
             if (state == null) delay(3000) else take(state)
         }
     }
@@ -148,10 +168,11 @@ class RemoteLink(private val app: KinoWatchTvApp) : Application.ActivityLifecycl
             now(),
         )
         unsent++
+        val to = host
         app.appScope.launch {
-            val answer = sending.withLock { attempt { app.api.roomReport(member, mine) } }
+            val answer = sending.withLock { attempt { app.api.roomReport(to, member, mine) } }
             unsent--
-            answer.onSuccess { if (active) take(it) }
+            answer.onSuccess { if (active && to == host) take(it) }
         }
     }
 
@@ -161,7 +182,8 @@ class RemoteLink(private val app: KinoWatchTvApp) : Application.ActivityLifecycl
 
     private fun leaveRoom() {
         clock.set(null, now())
-        app.appScope.launch { attempt { app.api.roomLeave(member) } }
+        val from = host
+        app.appScope.launch { attempt { app.api.roomLeave(from, member) } }
     }
 
     private fun open(id: String, season: Int, episode: Int, title: String = "", type: String = "", position: Int = 0) {

@@ -115,23 +115,23 @@ class KinoApi(
         postJson("/api/remote/state", player)
     }
 
-    suspend fun roomPoll(member: String, since: Long): RoomState =
-        parseRoom(pollJson("/api/room?member=$member&name=${enc(ROOM_NAME)}&since=$since&wait=20"))
+    /** [host] is the paired device whose room it is; "" is the room of this one. */
+    private fun roomUrl(host: String, member: String) =
+        "/api/room?member=$member&name=${enc(ROOM_NAME)}" + if (host.isEmpty()) "" else "&host=${enc(host)}"
 
-    suspend fun roomReport(member: String, s: RoomState): RoomState = parseRoom(
+    suspend fun roomPoll(host: String, member: String, since: Long): RoomState =
+        parseRoom(pollJson("${roomUrl(host, member)}&since=$since&wait=20"))
+
+    suspend fun roomReport(host: String, member: String, s: RoomState): RoomState = parseRoom(
         postJson(
-            "/api/room?member=$member&name=${enc(ROOM_NAME)}",
+            roomUrl(host, member),
             JSONObject().put("id", s.id).put("season", s.season).put("episode", s.episode)
                 .put("title", s.title).put("type", s.type).put("paused", s.paused)
                 .put("position", s.position).put("rate", s.rate),
         ),
     )
 
-    suspend fun roomLeave(member: String) {
-        withContext(Dispatchers.IO) {
-            http.newCall(Request.Builder().url("${baseUrl()}/api/room?member=$member").delete().build()).execute().close()
-        }
-    }
+    suspend fun roomLeave(host: String, member: String) = delete(roomUrl(host, member))
 
     private fun parseRoom(o: JSONObject) = RoomState(
         rev = o.optLong("rev"),
@@ -165,10 +165,10 @@ class KinoApi(
         )
     }
 
-    suspend fun discoverTop(kind: String, type: String = "", page: Int = 1): List<DiscoverItem> {
+    suspend fun discoverTop(kind: String, type: String = "", page: Int = 1): Page<DiscoverItem> {
         val q = StringBuilder("/api/discover/top?kind=${enc(kind)}&page=$page")
         if (type.isNotBlank()) q.append("&type=${enc(type)}")
-        return parseItems(getJson(q.toString()).optJSONArray("items"))
+        return parsePage(getJson(q.toString()))
     }
 
     suspend fun discoverItems(
@@ -177,45 +177,77 @@ class KinoApi(
         genre: String = "",
         kpFrom: Double? = null,
         imdbFrom: Double? = null,
+        country: String = "",
+        yearFrom: Int = 0,
+        yearTo: Int = 0,
+        ac3: Boolean = false,
+        subtitles: Boolean = false,
         page: Int = 1,
-    ): List<DiscoverItem> {
+    ): Page<DiscoverItem> {
         val q = StringBuilder("/api/discover/items?page=$page")
         if (type.isNotBlank()) q.append("&type=${enc(type)}")
         if (sort.isNotBlank()) q.append("&sort=${enc(sort)}")
         if (genre.isNotBlank()) q.append("&genre=${enc(genre)}")
         if (kpFrom != null) q.append("&kpFrom=$kpFrom")
         if (imdbFrom != null) q.append("&imdbFrom=$imdbFrom")
-        return parseItems(getJson(q.toString()).optJSONArray("items"))
+        if (country.isNotBlank()) q.append("&country=${enc(country)}")
+        if (yearFrom > 0) q.append("&yearFrom=$yearFrom")
+        if (yearTo > 0) q.append("&yearTo=$yearTo")
+        if (ac3) q.append("&ac3=1")
+        if (subtitles) q.append("&subtitles=1")
+        return parsePage(getJson(q.toString()))
     }
 
-    suspend fun discoverSearch(query: String, page: Int = 1): List<DiscoverItem> {
+    suspend fun discoverSearch(query: String, page: Int = 1): Page<DiscoverItem> {
         val o = getJson("/api/discover/search?q=${enc(query)}&page=$page")
-        return parseItems(o.optJSONArray("items"))
+        return parsePage(o)
     }
 
-    suspend fun discoverWatching(subscribed: Boolean = true, type: String = "serials", page: Int = 1): List<DiscoverItem> {
+    suspend fun discoverWatching(subscribed: Boolean = true, type: String = "serials", page: Int = 1): Page<DiscoverItem> {
         val sub = if (subscribed) 1 else 0
-        return parseItems(getJson("/api/discover/watching?type=${enc(type)}&subscribed=$sub&page=$page").optJSONArray("items"))
+        return parsePage(getJson("/api/discover/watching?type=${enc(type)}&subscribed=$sub&page=$page"))
     }
 
-    suspend fun discoverHistory(page: Int = 1): List<DiscoverItem> {
-        return parseItems(getJson("/api/discover/history?page=$page").optJSONArray("items"))
+    suspend fun discoverHistory(page: Int = 1): Page<DiscoverItem> {
+        return parsePage(getJson("/api/discover/history?page=$page"))
     }
 
-    suspend fun discoverCollections(page: Int = 1): List<DiscoverCollection> {
-        val arr = getJson("/api/discover/collections?page=$page").optJSONArray("items") ?: return emptyList()
+    /** The endpoint has no "more" flag: an empty page is the end. */
+    suspend fun discoverCollections(sort: String = "", page: Int = 1): Page<DiscoverCollection> {
+        val arr = getJson("/api/discover/collections?sort=${enc(sort)}&page=$page").optJSONArray("items") ?: JSONArray()
+        val items = List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            DiscoverCollection(id = o.optString("id"), title = o.optString("title"), poster = o.optString("poster"))
+        }
+        return Page(items, items.isNotEmpty() && page < 25)
+    }
+
+    suspend fun genres(type: String): List<NamedRef> = parseRefs(getJson("/api/discover/genres?type=${enc(type)}"))
+    suspend fun countries(): List<NamedRef> = parseRefs(getJson("/api/discover/countries"))
+
+    /** The other KinoWatch devices; with [ip], this device's own address, the home network is searched too. */
+    suspend fun devices(ip: String? = null): List<HomeDevice> {
+        val arr = getJson("/api/devices" + if (ip != null) "?scan=1&ip=${enc(ip)}" else "").optJSONArray("items") ?: JSONArray()
         return List(arr.length()) { i ->
             val o = arr.getJSONObject(i)
-            DiscoverCollection(
-                id = o.optString("id"),
-                title = o.optString("title"),
-                poster = o.optString("poster"),
-            )
+            HomeDevice(o.optString("addr"), o.optString("name"), o.optBoolean("tv"), o.optBoolean("paired"), o.optBoolean("online"))
         }
     }
 
-    suspend fun discoverCollectionItems(id: String, page: Int = 1): List<DiscoverItem> {
-        return parseItems(getJson("/api/discover/collection?id=${enc(id)}&page=$page").optJSONArray("items"))
+    suspend fun pairDevice(addr: String, code: String) {
+        postJson("/api/devices/pair", JSONObject().put("addr", addr).put("code", code))
+    }
+
+    suspend fun forgetDevice(addr: String) = delete("/api/devices?addr=${enc(addr)}")
+
+    private suspend fun delete(path: String) {
+        withContext(Dispatchers.IO) {
+            http.newCall(Request.Builder().url("${baseUrl()}$path").delete().build()).execute().close()
+        }
+    }
+
+    suspend fun discoverCollectionItems(id: String, page: Int = 1): Page<DiscoverItem> {
+        return parsePage(getJson("/api/discover/collection?id=${enc(id)}&page=$page"))
     }
 
     suspend fun discoverBookmarks(): List<DiscoverBookmark> {
@@ -230,8 +262,8 @@ class KinoApi(
         }
     }
 
-    suspend fun discoverBookmarkItems(id: String, page: Int = 1): List<DiscoverItem> {
-        return parseItems(getJson("/api/discover/bookmark?id=${enc(id)}&page=$page").optJSONArray("items"))
+    suspend fun discoverBookmarkItems(id: String, page: Int = 1): Page<DiscoverItem> {
+        return parsePage(getJson("/api/discover/bookmark?id=${enc(id)}&page=$page"))
     }
 
     suspend fun itemBookmarks(id: String): Pair<List<DiscoverBookmark>, Set<String>> {
@@ -368,18 +400,20 @@ class KinoApi(
         runCatching { postJson("/api/discover/marktime", body) }
     }
 
-    /** Seconds held ahead on storage and the bytes it takes, see internal/gui/prefetch.go. */
-    suspend fun prefetchFollow(limitMb: Long): Pair<Double, Long>? = runCatching {
+    /** Keeps the read-ahead going, see internal/gui/prefetch.go; null = no answer. */
+    suspend fun prefetchFollow(limitMb: Long): ReadAhead? = attempt {
         val o = postJson("/api/hls/prefetch", JSONObject().put("follow", true).put("limitMb", limitMb))
-        o.optDouble("aheadSec", 0.0) to o.optLong("bytes", 0L)
+        ReadAhead(
+            untilSec = o.optDouble("untilSec", 0.0),
+            bytes = o.optLong("bytes", 0L),
+            active = o.optBoolean("active"),
+            complete = o.optBoolean("complete"),
+            capped = o.optBoolean("capped"),
+        )
     }.getOrNull()
 
     suspend fun prefetchStop() {
-        runCatching {
-            withContext(Dispatchers.IO) {
-                http.newCall(Request.Builder().url("${baseUrl()}/api/hls/prefetch").delete().build()).execute().close()
-            }
-        }
+        runCatching { delete("/api/hls/prefetch") }
     }
 
     suspend fun clearItemHistory(id: String) {
@@ -474,6 +508,13 @@ class KinoApi(
         error = o.optString("error"),
     )
 
+    private fun parsePage(o: JSONObject) = Page(parseItems(o.optJSONArray("items")), o.optBoolean("hasMore"))
+
+    private fun parseRefs(o: JSONObject): List<NamedRef> {
+        val arr = o.optJSONArray("items") ?: return emptyList()
+        return List(arr.length()) { i -> arr.getJSONObject(i).let { NamedRef(it.optString("id"), it.optString("title")) } }
+    }
+
     private fun parseItems(arr: JSONArray?): List<DiscoverItem> {
         if (arr == null) return emptyList()
         return List(arr.length()) { i -> parseItem(arr.getJSONObject(i)) }
@@ -500,6 +541,7 @@ class KinoApi(
         season = o.optInt("season", 0),
         episode = o.optInt("episode", 0),
         inWatchlist = o.optBoolean("inWatchlist", false),
+        watchedAt = o.optLong("watchedAt", 0L),
     )
 
     private companion object {

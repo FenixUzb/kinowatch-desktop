@@ -30,7 +30,7 @@ import io.github.fenixuzb.kinowatch.tv.ui.components.TvActionButton
 import io.github.fenixuzb.kinowatch.tv.ui.theme.KwColors
 import kotlinx.coroutines.launch
 
-private const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
+internal const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
 
 /** The phone remote: a switch, the address as a QR code and a code for a computer. */
 @Composable

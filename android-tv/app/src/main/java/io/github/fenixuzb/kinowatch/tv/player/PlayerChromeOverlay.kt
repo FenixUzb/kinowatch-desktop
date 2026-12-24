@@ -72,7 +72,8 @@ data class PlayerHudState(
     val isBuffering: Boolean = true,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
-    val bufferedMs: Long = 0L,
+    val bufferedMs: Long = 0L, // held by the player or read ahead
+    val loadedText: String = "",
     val clockText: String = "",
     val endsAtText: String = "",
     val statsLine1: String = "",
@@ -492,6 +493,7 @@ fun PlayerChromeOverlay(
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Medium,
                         )
+                        Text(state.loadedText, color = Color(0x99FFFFFF), fontSize = 12.5.sp)
                         val rem = max(0L, state.durationMs - shownMs)
                         Text(
                             text = if (state.durationMs > 0) "-${formatMs(rem)}" else "",
@@ -783,7 +785,7 @@ private fun TvSeekBar(
                 .clip(RoundedCornerShape(999.dp))
                 .background(Color(0x38FFFFFF)),
         ) {
-            // Buffered RAM progress
+            // Already on the device
             Box(
                 modifier = Modifier
                     .fillMaxHeight()
