@@ -66,6 +66,7 @@ func run() int {
 	}
 	// Followed series are checked for new episodes in the background.
 	srv.StartWatcher()
+	srv.AnnounceDevice()
 
 	// Bind the listener up front on a stable default port (8769 → 8770 → 8771 →
 	// ephemeral) so browser localStorage, preferences and caches survive restarts.

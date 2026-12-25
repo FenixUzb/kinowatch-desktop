@@ -418,8 +418,8 @@ type DeviceInfo struct {
 	Software string // e.g. "kinowatch-desktop 0.1.5"
 }
 
-// Notify registers/updates this device's identity (recommended right after
-// login) so it shows up named — not "unknown" — in the account's device list.
+// Notify registers/updates this device's identity (recommended after login and
+// at every launch) so it shows up named — not "unknown" — in the account's device list.
 // Errors are non-fatal and may be ignored by the caller.
 func (c *Client) Notify(ctx context.Context, info DeviceInfo) error {
 	q := url.Values{}
@@ -432,8 +432,22 @@ func (c *Client) Notify(ctx context.Context, info DeviceInfo) error {
 	if info.Software != "" {
 		q.Set("software", info.Software)
 	}
-	var out map[string]any
-	return c.get(ctx, "device/notify", q, &out)
+	// The API takes this one as a POST form; a GET leaves "unknown" in the list.
+	token, err := c.ensureToken(ctx)
+	if err != nil {
+		return err
+	}
+	auth := url.Values{"access_token": {token}}.Encode()
+	r := c.failover(ctx, len(apiMirrors), false, func(ctx context.Context, host string) reply {
+		return c.fetch(ctx, http.MethodPost, host+"/v1/device/notify?"+auth, q)
+	})
+	if r.err != nil {
+		return fmt.Errorf("kino.watch API device/notify: %w", r.err)
+	}
+	if r.status >= 400 {
+		return &StatusError{Status: r.status, msg: fmt.Sprintf("kino.watch API device/notify: HTTP %d: %s", r.status, snippet(r.body))}
+	}
+	return nil
 }
 
 // User is the authenticated account profile (kino.watch GET /v1/user → "user").

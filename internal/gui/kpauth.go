@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/FenixUzb/kinowatch-desktop/internal/lib/credstore"
@@ -17,16 +18,30 @@ import (
 // kpDeviceInfo builds a friendly identity for the account's device list so the
 // device shows up named instead of "unknown".
 func (s *Server) kpDeviceInfo() kinopubapi.DeviceInfo {
-	host, _ := os.Hostname()
-	title := "KinoWatch Desktop"
-	if host != "" {
+	title, hardware, software := "KinoWatch Desktop", runtime.GOOS, "KinoWatch Desktop "+s.version
+	// The Android apps say what the device is called; its host name is "localhost".
+	if name := strings.TrimSpace(os.Getenv("KINOWATCH_DEVICE_NAME")); name != "" && runtime.GOOS == "android" {
+		title, hardware, software = "KinoWatch ("+name+")", "Android, "+name, "KinoWatch "+s.version
+	} else if host, _ := os.Hostname(); host != "" {
 		title = "KinoWatch Desktop (" + host + ")"
 	}
-	return kinopubapi.DeviceInfo{
-		Title:    title,
-		Hardware: runtime.GOOS,
-		Software: "KinoWatch Desktop " + s.version,
-	}
+	return kinopubapi.DeviceInfo{Title: title, Hardware: hardware, Software: software}
+}
+
+// AnnounceDevice names this device in the account's list at every launch, so a
+// session signed in earlier does not stay "unknown". Best effort.
+func (s *Server) AnnounceDevice() {
+	go func() {
+		client, err := s.kpClient()
+		if err != nil {
+			return // not signed in
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if err := client.Notify(ctx, s.kpDeviceInfo()); err != nil {
+			log.Printf("[kp] device not named: %v", err)
+		}
+	}()
 }
 
 // KPStatus is the official-API auth state surfaced to the UI.

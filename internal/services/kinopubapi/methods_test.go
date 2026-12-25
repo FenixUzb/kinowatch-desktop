@@ -515,20 +515,25 @@ func TestBookmarks(t *testing.T) {
 	}
 }
 
-func TestNotifyOmitsEmptyFields(t *testing.T) {
-	h := &recordingHandler{body: `{}`}
-	srv := httptest.NewServer(h)
+func TestNotifyPostsAFormAndOmitsEmptyFields(t *testing.T) {
+	var method, path string
+	var form url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		method, path, form = r.Method, r.URL.Path, r.PostForm
+		_, _ = w.Write([]byte(`{"status":200}`))
+	}))
 	defer srv.Close()
 	c := newTestClient(srv)
 
 	if err := c.Notify(context.Background(), DeviceInfo{Title: "kinowatch-desktop", Software: "0.1.5"}); err != nil {
 		t.Fatalf("Notify: %v", err)
 	}
-	if h.lastURL.Get("title") != "kinowatch-desktop" || h.lastURL.Get("software") != "0.1.5" {
-		t.Errorf("query = %v", h.lastURL)
+	if method != http.MethodPost || path != "/v1/device/notify" || form.Get("title") != "kinowatch-desktop" || form.Get("software") != "0.1.5" {
+		t.Errorf("%s %s %v", method, path, form)
 	}
-	if _, has := h.lastURL["hardware"]; has {
-		t.Errorf("empty hardware should be omitted, got %v", h.lastURL)
+	if _, has := form["hardware"]; has {
+		t.Errorf("empty hardware should be omitted, got %v", form)
 	}
 }
 
