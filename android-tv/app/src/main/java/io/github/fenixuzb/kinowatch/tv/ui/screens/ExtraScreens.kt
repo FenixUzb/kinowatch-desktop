@@ -318,7 +318,6 @@ fun SettingsScreen(
     var probing by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
-    val freeGb = remember { String.format(Locale.US, "%.1f", context.cacheDir.usableSpace / 1e9) }
 
     LaunchedEffect(Unit) {
         user = runCatching { api.kpUser() }.getOrNull()
@@ -435,22 +434,25 @@ fun SettingsScreen(
             )
         }
 
-        // Read-ahead on storage
+        // Read-ahead in memory
         item {
             SettingsCard(
                 title = "Загрузка серии вперёд",
-                subtitle = "Пока вы смотрите, серия качается целиком на накопитель: в оперативную память она не поместится. " +
-                    "Полоса и надпись в плеере показывают, сколько уже загружено. Просмотренное сразу удаляется. " +
-                    "Свободно ${freeGb} ГБ, занимается не больше половины" + if (PHONE) ". Только по Wi-Fi" else "",
+                subtitle = (if (PHONE) "Пока вы смотрите, серия загружается в оперативную память, до 2 ГБ и не больше половины свободной. Только по Wi-Fi. "
+                else "Пока вы смотрите, в оперативную память загружаются следующие 5 минут. ") +
+                    "Просмотренное сразу удаляется, на накопитель ничего не пишется.",
                 action = {
                     TvActionButton(
-                        text = if (settings.prefetchGb > 0) "До ${settings.prefetchGb} ГБ" else "Выключено",
+                        text = when {
+                            settings.prefetchGb == 0 -> "Выключено"
+                            PHONE -> "До ${settings.prefetchGb} ГБ"
+                            else -> "5 минут"
+                        },
                         active = settings.prefetchGb > 0,
                         onClick = {
-                            val next = when (settings.prefetchGb) {
-                                0 -> 2
-                                2 -> 4
-                                4 -> 8
+                            val next = when {
+                                settings.prefetchGb == 0 -> if (PHONE) 1 else 2
+                                PHONE && settings.prefetchGb == 1 -> 2
                                 else -> 0
                             }
                             prefs.update { it.copy(prefetchGb = next) }

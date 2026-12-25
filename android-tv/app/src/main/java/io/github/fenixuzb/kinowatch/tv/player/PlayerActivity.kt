@@ -1,5 +1,6 @@
 package io.github.fenixuzb.kinowatch.tv.player
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -31,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
@@ -388,22 +390,31 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
         )
     }
 
-    // The TV has no memory for a whole episode, so the read-ahead lives on its
-    // storage: watched parts are deleted as it goes, and nothing stays behind.
+    // The read-ahead lives in the memory of the helper process: a phone holds the
+    // whole episode up to the size from Settings, a TV box the next five minutes.
     private fun startPrefetchLoop() {
         if (directUrl.isNotBlank()) return
         val network = getSystemService(ConnectivityManager::class.java)
+        val memory = getSystemService(ActivityManager::class.java)
         lifecycleScope.launch {
             var running = false
             while (true) {
+                // Behind another app nothing keeps the read-ahead alive: the helper
+                // gives the memory back after five minutes.
+                if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                    delay(3_000)
+                    continue
+                }
                 val gb = app.prefs.settings.value.prefetchGb
-                // What the read-ahead already takes still counts as spare.
-                val limitMb = minOf(gb * 1024L, (cacheDir.usableSpace + (ahead?.bytes ?: 0L)) / 2 / (1024 * 1024))
+                val info = ActivityManager.MemoryInfo().also(memory::getMemoryInfo)
+                // Never more than half of what is free; what is already held counts as free.
+                val spareMb = (info.availMem + (ahead?.bytes ?: 0L)) / 2 / (1024 * 1024)
+                val limitMb = minOf(gb * 1024L, spareMb)
                 // A phone away from home must not spend its mobile traffic.
-                if (limitMb > 200 && !(PHONE && network.isActiveNetworkMetered)) {
+                if (limitMb > 100 && !(PHONE && network.isActiveNetworkMetered)) {
                     running = true
                     val asked = requested
-                    val state = app.api.prefetchFollow(limitMb)
+                    val state = app.api.prefetchFollow(limitMb, if (PHONE) 0 else TV_AHEAD_SEC)
                     if (asked == requested) ahead = state
                 } else if (running) {
                     running = false
@@ -1664,6 +1675,7 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
         const val EXTRA_DIRECT_URL = "direct_url"
         const val EXTRA_POSTER = "poster"
         const val EXTRA_POSITION = "position"
+        private const val TV_AHEAD_SEC = 300
         const val EXTRA_AUTO_RESUME = "auto_resume"
 
         /** Starts a title known only by its number: from the phone, the room or the launcher. */

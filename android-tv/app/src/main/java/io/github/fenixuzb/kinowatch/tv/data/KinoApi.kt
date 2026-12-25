@@ -405,8 +405,8 @@ class KinoApi(
     }
 
     /** Keeps the read-ahead going, see internal/gui/prefetch.go; null = no answer. */
-    suspend fun prefetchFollow(limitMb: Long): ReadAhead? = attempt {
-        val o = postJson("/api/hls/prefetch", JSONObject().put("follow", true).put("limitMb", limitMb))
+    suspend fun prefetchFollow(limitMb: Long, aheadSec: Int): ReadAhead? = attempt {
+        val o = postJson("/api/hls/prefetch", JSONObject().put("follow", true).put("limitMb", limitMb).put("aheadSec", aheadSec))
         ReadAhead(
             untilSec = o.optDouble("untilSec", 0.0),
             bytes = o.optLong("bytes", 0L),

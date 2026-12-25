@@ -13,7 +13,7 @@ You need a kino.watch account with an active subscription. This is a hobby proje
 - **Home and catalog.** Shelves by section, search, filters, bookmarks, history. A series from "Continue watching" opens at the episode you stopped at.
 - **Player.** Choice of voiceover, subtitles and quality, playback speed, intro skipping, volume leveling, a backup video server.
 - **Downloads.** Whole films and series with the voiceovers and subtitles you pick. Each episode can be paused or retried, and the queue survives a restart.
-- **Finish without internet.** The player downloads the episode ahead: into memory on a computer, onto storage on a TV, where watched parts are deleted as you go.
+- **Finish without internet.** The player downloads the episode ahead: into memory on a computer and a phone (up to 2 GB on a phone), and five minutes ahead into memory on a TV.
 - **Seek previews.** A frame above the bar shows where you are seeking to, on the computer and on the TV.
 - **What to watch?** Two questions, about time and mood, and three titles in reply.
 - **From this series.** A title's page lists every part by year of release: what you have watched, what comes next and what the catalog lacks. At the end of a film the next part is offered.

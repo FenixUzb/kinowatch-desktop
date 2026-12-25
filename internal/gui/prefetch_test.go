@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -269,8 +268,7 @@ func TestPrefetchFollowsThePlayerAndDeletesWhatWasWatched(t *testing.T) {
 	p.remember("https://cdn.example.com/master.m3u8", "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,URI=\"a/index.m3u8\"\n")
 	p.remember(prefetchList, vod(20))
 	p.remember(audio, vod(20))
-	dir := t.TempDir() + "/cache"
-	p.startFollow(1<<20, dir)
+	p.startFollow(1<<20, 0)
 	defer p.stop()
 
 	get := func(u string) {
@@ -279,26 +277,40 @@ func TestPrefetchFollowsThePlayerAndDeletesWhatWasWatched(t *testing.T) {
 			t.Fatalf("%s not served", u)
 		}
 	}
+	held := func() int {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return len(p.entries)
+	}
 	get(segURL("sega.ts"))
 	get("https://cdn.example.com/a/sega.ts")
-	// Both playlists are read to the end, into files.
+	// Both playlists are read to the end.
 	st := waitStatus(t, p, func(st prefetchStatus) bool { return st.Complete })
-	files, err := os.ReadDir(dir)
-	if err != nil || len(files) != 42 || st.Bytes != 4200 {
-		t.Fatalf("files = %d, status = %+v (%v)", len(files), st, err)
+	if held() != 42 || st.Bytes != 4200 {
+		t.Fatalf("held = %d, status = %+v", held(), st)
 	}
-	// Two minutes in, what was watched is gone from the disk; a pause changes nothing.
+	// Two minutes in, what was watched is gone; a pause changes nothing.
 	get(segURL("segm.ts"))
-	p.startFollow(1<<20, dir)
-	files, _ = os.ReadDir(dir)
-	if len(files) != 36 {
-		t.Fatalf("files after watching = %d, want 36", len(files))
+	p.startFollow(1<<20, 0)
+	if held() != 36 {
+		t.Fatalf("held after watching = %d, want 36", held())
 	}
 	cdn.down.Store(true)
 	get(segURL("segt.ts"))
-	p.stop()
-	if _, err := os.Stat(dir); !os.IsNotExist(err) {
-		t.Fatalf("cache directory left behind: %v", err)
+}
+
+func TestFollowReadsNoFurtherThanTheWindow(t *testing.T) {
+	p, _ := newTestPrefetcher(0)
+	p.remember(prefetchList, vod(20))
+	p.startFollow(1<<20, 30)
+	defer p.stop()
+	if _, _, ok := p.get(context.Background(), segURL("sega.ts"), ""); !ok {
+		t.Fatal("first segment not served")
+	}
+	st := waitStatus(t, p, func(st prefetchStatus) bool { return st.AheadSec >= 30 })
+	time.Sleep(200 * time.Millisecond) // nothing more may follow
+	if after := p.status(); after.Bytes != st.Bytes || after.Complete || st.AheadSec > 50 {
+		t.Fatalf("status = %+v, then %+v", st, after)
 	}
 }
 

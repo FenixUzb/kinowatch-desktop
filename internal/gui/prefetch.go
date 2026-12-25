@@ -7,9 +7,10 @@ package gui
 // their segments are downloaded a few at a time, and /api/hls serves them from
 // memory. Once that is done the episode finishes even with the network gone.
 //
-// A TV box cannot spare that much memory, so its app asks for "follow" mode:
-// the server works out what is playing from the segments the player requests,
-// keeps the read-ahead in files, and deletes what has been watched.
+// The Android apps ask for "follow" mode: the server works out what is playing
+// from the segments the player requests, keeps the read-ahead within the size
+// (and, on a TV, the length of film) the app allows, and drops what has been
+// watched.
 
 import (
 	"context"
@@ -57,8 +58,7 @@ func (g prefetchSeg) key() string { return g.url + "|" + g.rng }
 
 type prefetchEntry struct {
 	done  chan struct{} // closed once data or failed is set
-	data  []byte        // nil when the segment is in a file
-	file  string
+	data  []byte
 	size  int64
 	ctype string
 	ready bool
@@ -98,9 +98,9 @@ type prefetcher struct {
 	wake    chan struct{}
 
 	follow      bool
-	clientLimit int64  // follow mode: what the app allows
-	dir         string // follow mode: where segment files go
-	fileSeq     int
+	clientLimit int64             // follow mode: the bytes the app allows
+	window      float64           // follow mode: seconds to read ahead, 0 = to the end
+	gcPercent   int               // follow mode: the collector's setting to give back
 	audioLists  map[string]bool   // playlists the master names as voice tracks
 	subLists    map[string]bool   // and as subtitles, which are not followed
 	listOf      map[string]string // segment key → its playlist
@@ -157,18 +157,17 @@ func (p *prefetcher) remember(rawURL, body string) {
 
 // startFollow turns follow mode on, or keeps it alive: a paused player asks for
 // no segments.
-func (p *prefetcher) startFollow(limit int64, dir string) prefetchStatus {
+func (p *prefetcher) startFollow(limit int64, window float64) prefetchStatus {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !p.follow {
 		p.stopLocked()
-		_ = os.RemoveAll(dir) // left over from a run that was killed
-		if os.MkdirAll(dir, 0o700) != nil {
-			return prefetchStatus{}
-		}
-		p.follow, p.dir, p.active = true, dir, [2]string{}
+		// Versions up to 1.5.1 kept the read-ahead in files.
+		_ = os.RemoveAll(filepath.Join(os.TempDir(), "kinowatch-prefetch"))
+		// Hundreds of megabytes are held: collect before the heap doubles.
+		p.follow, p.active, p.gcPercent = true, [2]string{}, debug.SetGCPercent(25)
 	}
-	p.clientLimit, p.seen = limit, time.Now()
+	p.clientLimit, p.window, p.seen = limit, window, time.Now()
 	return p.statusLocked()
 }
 
@@ -214,9 +213,6 @@ func (p *prefetcher) dropLocked(key string) {
 		return
 	}
 	p.used -= e.size // zero while still downloading
-	if e.file != "" {
-		_ = os.Remove(e.file)
-	}
 	delete(p.entries, key)
 }
 
@@ -282,10 +278,12 @@ func (p *prefetcher) updateLocked(lists []string, pos float64) prefetchStatus {
 		}
 		p.fails, p.retryAt = 0, time.Time{}
 	}
-	// A TV box frees what has been watched straight away.
+	// What has been watched is freed straight away, and so is what a rewind
+	// left far beyond the window.
 	if p.follow {
 		for _, g := range p.segs {
-			if e, ok := p.entries[g.key()]; ok && e.ready && !g.always && g.end <= p.pos-followKeepBehind {
+			e, ok := p.entries[g.key()]
+			if ok && e.ready && !g.always && (g.end <= p.pos-followKeepBehind || p.window > 0 && g.start > p.pos+p.window+followKeepBehind) {
 				p.dropLocked(g.key())
 			}
 		}
@@ -317,8 +315,8 @@ func (p *prefetcher) stop() {
 
 func (p *prefetcher) stopLocked() {
 	if p.follow {
-		_ = os.RemoveAll(p.dir)
-		p.follow, p.dir, p.clientLimit, p.active = false, "", 0, [2]string{}
+		debug.SetGCPercent(p.gcPercent)
+		p.follow, p.clientLimit, p.window, p.active = false, 0, 0, [2]string{}
 	}
 	if p.cancel == nil {
 		return
@@ -370,6 +368,9 @@ func (p *prefetcher) nextLocked() (prefetchSeg, bool) {
 		if _, ok := p.entries[g.key()]; ok {
 			continue
 		}
+		if p.follow && p.window > 0 && !g.always && g.start > p.pos+p.window {
+			return prefetchSeg{}, false
+		}
 		if p.used >= p.limitLocked() && !p.evictLocked() {
 			return prefetchSeg{}, false
 		}
@@ -404,25 +405,10 @@ func (p *prefetcher) load(ctx context.Context, g prefetchSeg, e *prefetchEntry) 
 	cancel()
 
 	p.mu.Lock()
-	dir := p.dir
-	p.fileSeq++
-	name := filepath.Join(dir, strconv.Itoa(p.fileSeq)+".seg")
-	p.mu.Unlock()
-	file, size := "", int64(len(data))
-	if err == nil && dir != "" {
-		if err = os.WriteFile(name, data, 0o600); err == nil {
-			file, data = name, nil
-		}
-	}
-
-	p.mu.Lock()
 	defer p.mu.Unlock()
 	defer close(e.done)
 	key := g.key()
 	if p.ctx != ctx || p.entries[key] != e {
-		if file != "" {
-			_ = os.Remove(file)
-		}
 		return
 	}
 	if err != nil {
@@ -431,8 +417,8 @@ func (p *prefetcher) load(ctx context.Context, g prefetchSeg, e *prefetchEntry) 
 		p.retryAt = time.Now().Add(min(time.Duration(p.fails)*2*time.Second, 30*time.Second))
 		return
 	}
-	e.data, e.file, e.size, e.ctype, e.ready = data, file, size, ctype, true
-	p.used += size
+	e.data, e.size, e.ctype, e.ready = data, int64(len(data)), ctype, true
+	p.used += e.size
 	p.fails, p.retryAt = 0, time.Time{}
 }
 
@@ -462,10 +448,6 @@ func (p *prefetcher) get(ctx context.Context, rawURL, rng string) ([]byte, strin
 	}
 	if !e.ready {
 		return nil, "", false
-	}
-	if e.file != "" {
-		data, err := os.ReadFile(e.file)
-		return data, e.ctype, err == nil
 	}
 	return e.data, e.ctype, true
 }
@@ -582,7 +564,7 @@ func parseByteRange(v string) (n, offset int64, ok bool) {
 }
 
 // prefetchLimit is the RAM the read-ahead may hold: the RAM-buffer size from
-// Settings. Off on a TV box, which has no memory to spare.
+// Settings. Android apps name their own size in follow mode.
 func (s *Server) prefetchLimit() int64 {
 	if n, err := strconv.Atoi(os.Getenv("KINOWATCH_PREFETCH_MB")); err == nil {
 		return int64(n) << 20
@@ -654,13 +636,14 @@ func (s *Server) handlePrefetch(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Playlists []string `json:"playlists"`
 		Position  float64  `json:"position"`
-		// Follow mode (TV app): no playlists, only how much space to use.
-		Follow  bool  `json:"follow"`
-		LimitMB int64 `json:"limitMb"`
+		// Follow mode (Android apps): no playlists, only how much to hold.
+		Follow   bool    `json:"follow"`
+		LimitMB  int64   `json:"limitMb"`
+		AheadSec float64 `json:"aheadSec"`
 	}
 	err := decodeJSON(w, r, &in)
 	if err == nil && in.Follow && in.LimitMB > 0 && in.LimitMB <= 64<<10 {
-		writeJSON(w, http.StatusOK, s.prefetch.startFollow(in.LimitMB<<20, filepath.Join(os.TempDir(), "kinowatch-prefetch")))
+		writeJSON(w, http.StatusOK, s.prefetch.startFollow(in.LimitMB<<20, max(in.AheadSec, 0)))
 		return
 	}
 	if err != nil || in.Follow || len(in.Playlists) == 0 || len(in.Playlists) > 2 {
