@@ -59,8 +59,8 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /** Always at hand in the middle of the header; everything else is in the side menu. */
-private val CENTRE = listOf(TvNavTab.MOVIES, TvNavTab.SERIALS, TvNavTab.WATCHING)
-private val CORNER = listOf(TvNavTab.SEARCH, TvNavTab.HISTORY, TvNavTab.BOOKMARKS, TvNavTab.SETTINGS)
+private val CENTRE = listOf(TvNavTab.MOVIES, TvNavTab.SERIALS, TvNavTab.HISTORY)
+private val CORNER = listOf(TvNavTab.SEARCH, TvNavTab.WATCHING, TvNavTab.BOOKMARKS, TvNavTab.SETTINGS)
 
 /** The header's height, and what it shares with the section under it. */
 val HEADER = 66.dp
@@ -117,11 +117,12 @@ fun TvTopHeader(
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // A section opened from the menu joins the middle while it is open.
-            val shown = if (activeTab in CENTRE || activeTab in CORNER) CENTRE else CENTRE + activeTab
+            // A section opened from the menu joins the middle while it is open;
+            // the TV channels stay in the menu only.
+            val shown = if (activeTab in CENTRE || activeTab in CORNER || activeTab == TvNavTab.TV) CENTRE else CENTRE + activeTab
             shown.forEach { tab ->
                 key(tab) {
-                    TvTabPill(tab.short, selected = tab == activeTab, onClick = { onSelectTab(tab) }, modifier = focusOf(tab), badgeDot = news && tab == TvNavTab.WATCHING)
+                    TvTabPill(tab.short, selected = tab == activeTab, onClick = { onSelectTab(tab) }, modifier = focusOf(tab))
                 }
             }
         }
@@ -134,7 +135,7 @@ fun TvTopHeader(
                 Icon(Icons.Rounded.VisibilityOff, contentDescription = "Инкогнито", tint = KwColors.Warning, modifier = Modifier.size(20.dp))
             }
             CORNER.forEach { tab ->
-                HeaderKey(tab.icon, tab.label, selected = tab == activeTab, onClick = { onSelectTab(tab) }, modifier = focusOf(tab))
+                HeaderKey(tab.icon, tab.label, selected = tab == activeTab, onClick = { onSelectTab(tab) }, modifier = focusOf(tab), dot = news && tab == TvNavTab.WATCHING)
             }
             Text(clock, color = KwColors.TextSecondary, fontSize = 14.sp, modifier = Modifier.padding(start = 10.dp))
         }
@@ -142,7 +143,7 @@ fun TvTopHeader(
 }
 
 @Composable
-private fun HeaderKey(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun HeaderKey(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, dot: Boolean = false) {
     var focused by remember { mutableStateOf(false) }
     Box(
         modifier = modifier
@@ -155,6 +156,7 @@ private fun HeaderKey(icon: ImageVector, label: String, selected: Boolean, onCli
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = label, tint = if (selected) KwColors.AccentBright else KwColors.TextPrimary, modifier = Modifier.size(18.dp))
+        if (dot) Box(Modifier.align(Alignment.TopEnd).padding(7.dp).size(7.dp).background(KwColors.Error, CircleShape))
     }
 }
 

@@ -363,6 +363,13 @@ export interface DiscoverItem {
   episode?: number;
 }
 
+// SeriesItem is one part of a series, in the order of release.
+export interface SeriesItem extends DiscoverItem {
+  current?: boolean;
+  watched?: boolean;
+  missing?: boolean; // not in the catalog; has no id
+}
+
 export interface DiscoverPage {
   items: DiscoverItem[];
   page: number;
@@ -927,6 +934,8 @@ export const api = {
     req<DiscoverDetail>("GET", `/api/discover/item?id=${encodeURIComponent(id)}`),
   discoverSimilar: (id: string) =>
     req<{ items: DiscoverItem[] }>("GET", `/api/discover/similar?id=${encodeURIComponent(id)}`),
+  discoverSeries: (id: string) =>
+    req<{ items: SeriesItem[] }>("GET", `/api/discover/series?id=${encodeURIComponent(id)}`),
 
   pick: (time: string, mood: string, skip: string[]) =>
     req<{ items: PickedItem[] }>("GET", `/api/discover/pick?${new URLSearchParams({ time, mood, skip: skip.join(",") })}`),

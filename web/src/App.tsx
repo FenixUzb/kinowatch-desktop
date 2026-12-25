@@ -70,7 +70,6 @@ export { legacyPage } from "./router";
 const TAB_TO_PAGE: Partial<Record<HomeTabKey, Page>> = {
   tab_watching: "watching",
   tab_collections: "collections",
-  tab_tv: "tv",
   tab_bookmarks: "bookmarks",
   tab_history: "history",
   tab_library: "library",
@@ -365,13 +364,6 @@ export default function App() {
                 onClick={() => activateHeaderTab(tab.key)}
               />
             ))}
-            <DrawerItem
-              label="Спорт-ТВ и каналы"
-              icon={<Radio className="h-4 w-4" />}
-              active={page === "tv"}
-              compact={compact}
-              onClick={() => navigate("tv")}
-            />
           </div>
         </div>
 
@@ -412,12 +404,11 @@ export default function App() {
               onClick={() => navigate("collections")}
             />
             <DrawerItem
-              label="Я смотрю"
-              icon={<Eye className="h-4 w-4" />}
-              active={page === "watching"}
-              dot={hasNewWatching}
+              label="История просмотров"
+              icon={<History className="h-4 w-4" />}
+              active={page === "history"}
               compact={compact}
-              onClick={() => navigate("watching")}
+              onClick={() => navigate("history")}
             />
             <DrawerItem
               label="Закладки"
@@ -427,11 +418,12 @@ export default function App() {
               onClick={() => navigate("bookmarks")}
             />
             <DrawerItem
-              label="История просмотров"
-              icon={<History className="h-4 w-4" />}
-              active={page === "history"}
+              label="Я смотрю"
+              icon={<Eye className="h-4 w-4" />}
+              active={page === "watching"}
+              dot={hasNewWatching}
               compact={compact}
-              onClick={() => navigate("history")}
+              onClick={() => navigate("watching")}
             />
           </div>
         </div>
@@ -479,6 +471,13 @@ export default function App() {
               active={page === "doctor"}
               compact={compact}
               onClick={() => navigate("doctor")}
+            />
+            <DrawerItem
+              label="Спорт-ТВ и каналы"
+              icon={<Radio className="h-4 w-4" />}
+              active={page === "tv"}
+              compact={compact}
+              onClick={() => navigate("tv")}
             />
           </div>
         </div>

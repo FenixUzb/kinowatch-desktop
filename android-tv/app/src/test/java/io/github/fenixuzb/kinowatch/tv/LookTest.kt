@@ -2,6 +2,7 @@ package io.github.fenixuzb.kinowatch.tv
 
 import androidx.compose.ui.graphics.toArgb
 import io.github.fenixuzb.kinowatch.tv.data.DiscoverItem
+import io.github.fenixuzb.kinowatch.tv.data.nextPart
 import io.github.fenixuzb.kinowatch.tv.ui.components.blur
 import io.github.fenixuzb.kinowatch.tv.ui.components.leadingColor
 import io.github.fenixuzb.kinowatch.tv.ui.components.stopNote
@@ -20,6 +21,15 @@ class LookTest {
         assertEquals("осталось 1 ч 26 мин", stopNote(item(0, 0, 60, 60 + 86 * 60)))
         assertEquals("С2 · Э1", stopNote(item(2, 1, 0, 0)))
         assertEquals("", stopNote(item(0, 0, 0, 5000)))
+    }
+
+    @Test
+    fun theNextPartSkipsWhatTheCatalogLacks() {
+        fun part(id: String, current: Boolean = false, missing: Boolean = false) =
+            DiscoverItem(id = id, type = "", title = id, current = current, missing = missing)
+        assertEquals("4", listOf(part("1"), part("2", current = true), part("", missing = true), part("4")).nextPart()?.id)
+        assertEquals(null, listOf(part("1"), part("2", current = true)).nextPart())
+        assertEquals(null, listOf(part("1"), part("2")).nextPart())
     }
 
     @Test

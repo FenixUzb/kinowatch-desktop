@@ -252,7 +252,16 @@ fun TvPosterCard(
                 .background(KwColors.Card),
         ) {
             AsyncImage(imgUrl, contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            if (item.missing) {
+                Text(
+                    "Нет в каталоге",
+                    color = KwColors.TextMuted,
+                    fontSize = 12.sp,
+                    modifier = Modifier.align(Alignment.Center).padding(8.dp),
+                )
+            }
             if (item.quality >= 2160) PictureTag("4K", Modifier.align(Alignment.TopStart).padding(8.dp))
+            if (item.watched) PictureTag("✓", Modifier.align(Alignment.TopEnd).padding(8.dp), KwColors.Success)
             if (item.newCount > 0) PictureTag("+${item.newCount}", Modifier.align(Alignment.TopEnd).padding(8.dp), KwColors.Error)
             if (item.subtitle.isNotBlank()) PictureTag(item.subtitle, Modifier.align(Alignment.BottomStart).padding(8.dp))
         }
@@ -264,7 +273,7 @@ fun TvPosterCard(
         }
         Text(
             item.title,
-            color = if (focused) Color.White else KwColors.TextPrimary,
+            color = if (item.missing) KwColors.TextMuted else if (focused) Color.White else KwColors.TextPrimary,
             fontSize = 13.sp,
             fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,

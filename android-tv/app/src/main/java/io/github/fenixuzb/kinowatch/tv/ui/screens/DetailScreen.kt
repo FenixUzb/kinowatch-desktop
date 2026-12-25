@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -62,6 +63,7 @@ fun DetailScreen(
     val scope = rememberCoroutineScope()
     var detail by remember(itemId) { mutableStateOf<DiscoverDetail?>(null) }
     var similar by remember(itemId) { mutableStateOf<List<DiscoverItem>>(emptyList()) }
+    var series by remember(itemId) { mutableStateOf<List<DiscoverItem>>(emptyList()) }
     var loading by remember(itemId) { mutableStateOf(true) }
     var error by remember(itemId) { mutableStateOf<String?>(null) }
     var selectedSeason by remember(itemId) { mutableIntStateOf(1) }
@@ -109,10 +111,16 @@ fun DetailScreen(
         }
     }
 
+    // On its own: the outside databases may take a while, the card must not wait.
+    LaunchedEffect(itemId) {
+        attempt { api.discoverSeries(itemId) }.onSuccess { series = it }
+    }
+
     // Back from the player: the marks and the episode to continue have moved.
     val watchEpoch by KinoWatchTvApp.instance.watchEpoch.collectAsState()
     LaunchedEffect(watchEpoch) {
         if (detail != null) attempt { api.discoverItem(itemId) }.onSuccess { detail = it }
+        if (series.isNotEmpty()) attempt { api.discoverSeries(itemId) }.onSuccess { if (it.isNotEmpty()) series = it }
     }
 
     LaunchedEffect(detail?.item?.id) {
@@ -257,7 +265,7 @@ fun DetailScreen(
                             // On a phone the buttons come first, under the thumb.
                             About(d)
                         }
-                        if (!PHONE) TitlePoster(d, api.imgUrl(d.item.poster), hasMore = d.seasons.isNotEmpty() || similar.isNotEmpty())
+                        if (!PHONE) TitlePoster(d, api.imgUrl(d.item.poster), hasMore = d.seasons.isNotEmpty() || series.isNotEmpty() || similar.isNotEmpty())
                     }
                 }
 
@@ -288,6 +296,44 @@ fun DetailScreen(
                                         ep = ep,
                                         thumbUrl = api.imgUrl(ep.thumbnail.ifBlank { d.item.widePoster.ifBlank { d.item.poster } }),
                                         onClick = { onPlay(d, ep.season, ep.episode) },
+                                    )
+                                }
+                            } }
+                        }
+                    }
+                }
+
+                if (series.size > 1) {
+                    item(key = "series_shelf") {
+                        WholeSection(12.dp) {
+                            Text(
+                                text = "Из этой серии, по годам",
+                                color = KwColors.TextPrimary,
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = DETAIL_EDGE),
+                            )
+                            val next = series.nextPart()
+                            val row = remember(itemId) {
+                                // Starts with the part before this one in sight.
+                                LazyListState((series.indexOfFirst { it.current } - 1).coerceAtLeast(0))
+                            }
+                            row { LazyRow(
+                                state = row,
+                                contentPadding = PaddingValues(horizontal = DETAIL_EDGE, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            ) {
+                                itemsIndexed(series, key = { i, it -> it.id.ifEmpty { "missing$i" } }) { _, part ->
+                                    TvPosterCard(
+                                        item = part.copy(
+                                            subtitle = when {
+                                                part.current -> "Вы здесь"
+                                                part === next -> "Следующая"
+                                                else -> ""
+                                            },
+                                        ),
+                                        imgUrl = if (part.missing) "" else api.imgUrl(part.poster),
+                                        onClick = { if (!part.missing && !part.current) onOpenItem(part) },
                                     )
                                 }
                             } }

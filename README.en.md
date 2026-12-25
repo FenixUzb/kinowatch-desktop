@@ -16,6 +16,7 @@ You need a kino.watch account with an active subscription. This is a hobby proje
 - **Finish without internet.** The player downloads the episode ahead: into memory on a computer, onto storage on a TV, where watched parts are deleted as you go.
 - **Seek previews.** A frame above the bar shows where you are seeking to, on the computer and on the TV.
 - **What to watch?** Two questions, about time and mood, and three titles in reply.
+- **From this series.** A title's page lists every part by year of release: what you have watched, what comes next and what the catalog lacks. At the end of a film the next part is offered.
 - **Phone remote.** Search from the phone, play on the TV, pause, seek and switch audio. What you started on the computer goes on on the TV. Switch it on in the TV settings; it works on the home network while the TV app is open.
 - **Watch together.** Pause, seeking and episode changes are repeated on a second screen on the same home network.
 - **Sharper picture.** "Clarity" brings out detail, "Anime" redraws lines with the Anime4K neural network. Most visible on video up to 720p; computed on the graphics card.

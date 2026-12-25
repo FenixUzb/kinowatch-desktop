@@ -8,7 +8,7 @@ import { TitleDetail } from "./TitleDetail";
 const mocks = vi.hoisted(() => ({detail: vi.fn(), downloaded: vi.fn(), start: vi.fn(), jobs: [] as JobView[]}));
 vi.mock("../api", async (original) => ({
   ...(await original<typeof import("../api")>()),
-  api: { startJob: mocks.start, discoverItem: mocks.detail, libraryDownloaded: mocks.downloaded, discoverSimilar: async () => ({items: []}) },
+  api: { startJob: mocks.start, discoverItem: mocks.detail, libraryDownloaded: mocks.downloaded, discoverSeries: async () => ({ items: [] }), discoverSimilar: async () => ({items: []}) },
 }));
 vi.mock("./Player", () => ({Player: (p: {season?: number; episode?: number}) => <div data-testid="player">{`S${p.season}E${p.episode}`}</div>}));
 vi.mock("../store", () => ({useApp: () => ({

@@ -23,6 +23,7 @@ func TestDiscoverHandlers_Unauthenticated(t *testing.T) {
 		"/api/discover/bookmarks":               s.handleDiscoverBookmarks,
 		"/api/discover/item?id=1":               s.handleDiscoverItem,
 		"/api/discover/similar?id=1":            s.handleDiscoverSimilar,
+		"/api/discover/series?id=1":             s.handleDiscoverSeries,
 		"/api/kp/user":                          s.handleKPUser,
 	}
 	for path, h := range handlers {

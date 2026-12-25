@@ -38,6 +38,7 @@ import {
   type DiscoverItem,
   type DownloadedEpisode,
   type ItemComment,
+  type SeriesItem,
   imgURL,
 } from "../api";
 import { useApp } from "../store";
@@ -58,6 +59,8 @@ import { completedSignal, initialEpisodeSelection, isQueued, itemIdFromURL, noth
 import { Modal, PosterImage } from "./ui";
 import { Ratings } from "./Ratings";
 import { Player } from "./Player";
+import { QuickPlayer } from "./QuickPlayer";
+import { SeriesRow } from "./SeriesRow";
 import { AudioPicker } from "./AudioPicker";
 import { SeasonAudioPicker } from "./SeasonAudioPicker";
 import { chosenSeasonAudios, rememberSeasonAudio, seasonAudioIssue, seedSeasonAudio, type SeasonAudioSelection } from "../lib/seasonAudio";
@@ -168,6 +171,8 @@ export function TitleDetail({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [similar, setSimilar] = useState<DiscoverItem[]>([]);
+  const [series, setSeries] = useState<SeriesItem[]>([]);
+  const [nextTitle, setNextTitle] = useState<DiscoverItem | null>(null);
 
   const [quality, setQuality] = useState(settings.quality);
   const qualityEditedRef = useRef(false);
@@ -306,6 +311,11 @@ export function TitleDetail({
       })
       .catch((e) => alive && !isNavigationAbort(e) && setError(e.message || "Failed to load"))
       .finally(() => alive && setLoading(false));
+    setSeries([]);
+    api
+      .discoverSeries(id)
+      .then((r) => alive && setSeries(r.items || []))
+      .catch(() => {});
     api
       .discoverSimilar(id)
       .then((r) => alive && setSimilar(r.items || []))
@@ -1920,6 +1930,12 @@ export function TitleDetail({
                 </section>
               )}
 
+              {series.length > 1 && (
+                <Section icon={<Film className="h-4 w-4" />} title={t("From the same series")} hint={t("by year of release")}>
+                  <SeriesRow items={series} onPick={onPick} />
+                </Section>
+              )}
+
               {/* Similar */}
               {similar.length > 0 && (
                 <Section icon={<Sparkles className="h-4 w-4" />} title={t("Similar")}>
@@ -2094,9 +2110,15 @@ export function TitleDetail({
           s.episodes.map((e) => ({ season: e.season, episode: e.episode, title: e.title })),
         )}
         onChangeEpisode={(season, episode) => setPlaying({ season, episode })}
+        onNextTitle={(it) => {
+          setPlaying(null);
+          setNextTitle(it);
+          onPick(it);
+        }}
         onClose={() => setPlaying(null)}
       />
     )}
+    {nextTitle && <QuickPlayer key={nextTitle.id} item={nextTitle} onClose={() => setNextTitle(null)} />}
     </>
   );
 }

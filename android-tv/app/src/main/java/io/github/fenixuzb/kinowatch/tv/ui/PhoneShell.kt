@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.sp
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvTabPill
 import io.github.fenixuzb.kinowatch.tv.ui.theme.KwColors
 
-private val BOTTOM = listOf(TvNavTab.MOVIES, TvNavTab.SEARCH, TvNavTab.WATCHING, TvNavTab.HISTORY, TvNavTab.MORE)
+private val BOTTOM = listOf(TvNavTab.MOVIES, TvNavTab.SEARCH, TvNavTab.HISTORY, TvNavTab.WATCHING, TvNavTab.MORE)
 
 /** Reached only through "Ещё". */
 private fun behindMore(tab: TvNavTab) = tab !in SHELVES && tab !in BOTTOM

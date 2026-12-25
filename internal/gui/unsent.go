@@ -181,4 +181,5 @@ func (s *Server) forgetProgressCaches(id string) {
 	s.apiCache.invalidatePrefix("history:")
 	s.apiCache.invalidatePrefix("watching:")
 	s.apiCache.invalidatePrefix("item:" + id)
+	s.apiCache.invalidatePrefix("series:")
 }

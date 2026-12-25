@@ -36,10 +36,10 @@ val SHELVES = listOf(
 
 /** The same groups, names and order as the desktop's menu (web/src/App.tsx). */
 val MENU = listOf(
-    "Витрины и разделы" to SHELVES + TvNavTab.TV,
+    "Витрины и разделы" to SHELVES,
     "Каталог и личное" to listOf(
         TvNavTab.PICK, TvNavTab.CATALOG, TvNavTab.TOPS, TvNavTab.COLLECTIONS,
-        TvNavTab.WATCHING, TvNavTab.BOOKMARKS, TvNavTab.HISTORY,
+        TvNavTab.HISTORY, TvNavTab.BOOKMARKS, TvNavTab.WATCHING,
     ),
-    "Сервис" to listOf(TvNavTab.DEVICES, TvNavTab.SETTINGS),
+    "Сервис" to listOf(TvNavTab.DEVICES, TvNavTab.SETTINGS, TvNavTab.TV),
 )

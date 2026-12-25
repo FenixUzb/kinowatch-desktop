@@ -58,7 +58,9 @@ import io.github.fenixuzb.kinowatch.tv.core.watchNextStep
 import io.github.fenixuzb.kinowatch.tv.data.ReadAhead
 import io.github.fenixuzb.kinowatch.tv.data.RemoteCommand
 import io.github.fenixuzb.kinowatch.tv.data.DiscoverEpisode
+import io.github.fenixuzb.kinowatch.tv.data.attempt
 import io.github.fenixuzb.kinowatch.tv.data.episodeToContinue
+import io.github.fenixuzb.kinowatch.tv.data.nextPart
 import io.github.fenixuzb.kinowatch.tv.data.SkipSegment
 import io.github.fenixuzb.kinowatch.tv.data.StreamInfo
 import io.github.fenixuzb.kinowatch.tv.ui.APP_NAME
@@ -105,6 +107,7 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
     private var lastMarkedSec: Int = -1
     private var autoSkippedIntro: Boolean = false
     private var nextCanceled: Boolean = false
+    private var seriesAskedFor = "" // the title whose series was looked up
     private var cdnRetries: Int = 0
     private var currentStreamInfo: StreamInfo? = null
 
@@ -143,6 +146,7 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
     @Suppress("DEPRECATION", "UNCHECKED_CAST")
     private fun readIntent(intent: Intent) {
         itemId = intent.getStringExtra(EXTRA_ITEM_ID).orEmpty()
+        seriesAskedFor = ""
         baseTitle = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         origTitle = intent.getStringExtra(EXTRA_ORIG_TITLE).orEmpty()
         mediaType = intent.getStringExtra(EXTRA_MEDIA_TYPE).orEmpty()
@@ -271,7 +275,7 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
                         onTogglePlay = { togglePlayPause() },
                         onSeekBy = { scrubBy(if (it < 0) -1 else 1) },
                         onPrevEpisode = { switchEpisodeByDelta(-1) },
-                        onNextEpisode = { switchEpisodeByDelta(1) },
+                        onNextEpisode = { goNext() },
                         onSelectEpisode = { ep -> loadEpisode(ep.season, ep.episode) },
                         onOpenMenu = { m ->
                             openMenu.value = m
@@ -485,7 +489,8 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
                         hudState.update { it.copy(stopAfter = stopAfter) }
                         switchEpisodeByDelta(1)
                     } else {
-                        chromeVisible.value = true
+                        // With the bar hidden OK on the card goes on to the next part.
+                        chromeVisible.value = nextCanceled || stopAfter == 1 || hudState.value.nextTitle == null
                     }
                 }
             }
@@ -819,8 +824,15 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
                 val remMs = if (dur > 0) dur - pos else Long.MAX_VALUE
                 val inCredits = (credits != null && posSec >= credits.start) ||
                     (dur > 120_000L && pos > 30_000L && remMs <= 20_000L)
-                val showNext = !nextCanceled && stopAfter != 1 && curState.nextEpisode != null && inCredits &&
+                val showNext = !nextCanceled && stopAfter != 1 &&
+                    (curState.nextEpisode != null || curState.nextTitle != null) && inCredits &&
                     curState.askResumeSec == 0
+
+                if (curState.nextEpisode == null && seriesAskedFor != itemId && directUrl.isBlank() &&
+                    dur > 300_000L && remMs <= 300_000L
+                ) {
+                    askNextTitle()
+                }
 
                 if (exoPlayer.isPlaying) {
                     healthyMs += 500
@@ -1303,6 +1315,27 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
         val sec = deltaMs / 1000L
         val suffix = if (dur < Long.MAX_VALUE) " · ${formatMs(target)} / ${formatMs(dur)}" else ""
         showCenterOsd("${sign}${sec}с$suffix")
+    }
+
+    /** Close to the end of a film or the last episode: is there a next part? */
+    private fun askNextTitle() {
+        val id = itemId
+        seriesAskedFor = id
+        lifecycleScope.launch {
+            val next = attempt { app.api.discoverSeries(id) }.getOrNull()?.nextPart() ?: return@launch
+            if (itemId != id) return@launch
+            hudState.update { it.copy(nextTitle = next) }
+            if (exoPlayer.playbackState == Player.STATE_ENDED && !nextCanceled && stopAfter != 1) chromeVisible.value = false
+        }
+    }
+
+    private fun goNext() {
+        val part = hudState.value.nextTitle
+        if (hudState.value.nextEpisode != null || part == null) {
+            switchEpisodeByDelta(1)
+        } else {
+            startActivity(intentFor(this, part.id, 0, 0, part.title, part.type))
+        }
     }
 
     private fun switchEpisodeByDelta(delta: Int) {

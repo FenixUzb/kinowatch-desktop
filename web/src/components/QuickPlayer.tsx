@@ -22,6 +22,7 @@ export function QuickPlayer({
   onClose: () => void;
 }) {
   const { toast } = useApp();
+  const [nextTitle, setNextTitle] = useState<DiscoverItem | null>(null);
   const series = isSeries(item.type) || !!season;
   const [detail, setDetail] = useState<DiscoverDetail | null>(null);
   const [current, setCurrent] = useState<EpisodeRef | null>(season && episode ? { season, episode } : null);
@@ -50,6 +51,7 @@ export function QuickPlayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item.id]);
 
+  if (nextTitle) return <QuickPlayer key={nextTitle.id} item={nextTitle} onClose={onClose} />;
   if (!ready) {
     return (
       <div className="fixed inset-0 z-90 flex items-center justify-center bg-black/80" role="status" onClick={onClose}>
@@ -72,6 +74,7 @@ export function QuickPlayer({
         s.episodes.map((e) => ({ season: e.season, episode: e.episode, title: e.title })),
       )}
       onChangeEpisode={(s, e) => setCurrent({ season: s, episode: e })}
+      onNextTitle={setNextTitle}
       onClose={onClose}
     />
   );
