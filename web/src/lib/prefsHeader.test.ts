@@ -15,3 +15,8 @@ it("leaves a header that already has History alone", () => {
   save({ enabledTabs: ["tab_watching", "tab_history"] });
   expect(readPrefs().enabledTabs).toEqual(["tab_watching", "tab_history"]);
 });
+
+it("forgets tabs that are gone", () => {
+  save({ enabledTabs: ["tab_movies", "tab_tv", "tab_history"], historyInHeader: true });
+  expect(readPrefs().enabledTabs).toEqual(["tab_movies", "tab_history"]);
+});

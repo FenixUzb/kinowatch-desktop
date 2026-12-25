@@ -141,8 +141,11 @@ const listeners = new Set<() => void>();
 
 // Header tabs saved before 1.3.0 have "Я смотрю" where "История" belongs now.
 // Changed once: whoever puts it back in the settings keeps it.
-function historyFirst(saved: Partial<Prefs>): Partial<Prefs> {
-  if (saved.historyInHeader || !saved.enabledTabs) return saved;
+function historyFirst(prefs: Partial<Prefs>): Partial<Prefs> {
+  if (!prefs.enabledTabs) return prefs;
+  // Tabs that no longer exist would block the arrows in the settings.
+  const saved = { ...prefs, enabledTabs: prefs.enabledTabs.filter((key) => ALL_HOME_TABS.some((tab) => tab.key === key)) };
+  if (saved.historyInHeader) return saved;
   const has = saved.enabledTabs.includes("tab_history");
   const enabledTabs = has
     ? saved.enabledTabs
