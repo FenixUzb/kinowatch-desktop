@@ -305,7 +305,7 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
                         touch = remember {
                             TouchActions(
                                 onTap = { if (chromeVisible.value) chromeVisible.value = false else showChromeAutoHide() },
-                                onJump = { seekRelative(it * 10_000L) },
+                                onJump = { seekRelative(it * 15_000L) },
                                 onScrubTo = ::scrubTo,
                                 onScrubEnd = ::endScrub,
                                 onRotate = ::rotate,

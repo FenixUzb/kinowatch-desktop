@@ -37,6 +37,9 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.fenixuzb.kinowatch.tv.data.DiscoverEpisode
@@ -154,10 +157,14 @@ fun PlayerChromeOverlay(
     touch: TouchActions,
 ) {
     val shownMs = state.scrubMs ?: state.positionMs
+    val portrait = PHONE && isPortrait()
+    // A phone on its side shows the TV's controls, shrunk to its width.
+    val barScale = if (PHONE && !portrait) (LocalConfiguration.current.screenWidthDp / 960f).coerceIn(0.8f, 1f) else 1f
     // Where the cards of the lower right corner stand.
     val cornerEnd = if (PHONE) 16.dp else 52.dp
     val cornerBottom = when {
-        PHONE -> if (chromeVisible) 150.dp else 32.dp
+        portrait -> if (chromeVisible) 260.dp else 32.dp
+        PHONE -> if (chromeVisible) 168.dp * barScale else 32.dp
         else -> if (chromeVisible) 168.dp else 44.dp
     }
     Box(modifier = Modifier.fillMaxSize()) {
@@ -205,8 +212,7 @@ fun PlayerChromeOverlay(
         if (!state.centerOsd.isNullOrBlank()) {
             Box(
                 modifier = Modifier
-                    // A phone has its buttons in the middle.
-                    .then(if (PHONE) Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 76.dp) else Modifier.align(Alignment.Center))
+                    .align(Alignment.Center)
                     .clip(RoundedCornerShape(16.dp))
                     .background(Color(0xCC0B0C0F))
                     .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(16.dp))
@@ -327,11 +333,16 @@ fun PlayerChromeOverlay(
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize(),
         ) {
+            val density = LocalDensity.current
+            val edge = if (portrait) 14.dp else 52.dp
+            // Away from a camera cutout and the system bars.
+            val sides = if (PHONE) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)) else Modifier
+            val above = if (PHONE) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)) else Modifier
+            val below = if (PHONE) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)) else Modifier
+            // A finger skips at once; the remote moves a mark along the bar.
+            val skip: (Int) -> Unit = { dir -> if (PHONE) touch.onJump(dir) else onSeekBy(dir * 15_000L) }
+            CompositionLocalProvider(LocalDensity provides Density(density.density * barScale, density.fontScale)) {
             Box(modifier = Modifier.fillMaxSize()) {
-                if (PHONE) {
-                    PhoneBars(state, touch, onBack, onTogglePlay, onPrevEpisode, onNextEpisode, onOpenMenu, onCycleLeveler, scrubPicture)
-                    return@Box
-                }
                 // TOP BAR (kw_player_top)
                 Row(
                     modifier = Modifier
@@ -344,15 +355,17 @@ fun PlayerChromeOverlay(
                                 1.0f to Color.Transparent,
                             ),
                         )
-                        .padding(start = 52.dp, end = 52.dp, top = 28.dp, bottom = 52.dp),
+                        .then(sides)
+                        .then(above)
+                        .padding(start = edge, end = edge, top = if (PHONE) 14.dp else 28.dp, bottom = if (portrait) 24.dp else 52.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Top,
                 ) {
                     // Left: Back button + Kicker + Bold Uppercase Title + Subtitle
                     Row(
-                        modifier = Modifier.weight(1f).padding(end = 24.dp),
+                        modifier = Modifier.weight(1f).padding(end = if (portrait) 8.dp else 24.dp),
                         verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (portrait) 10.dp else 16.dp),
                     ) {
                         PlayerRoundKey(
                             icon = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -388,7 +401,7 @@ fun PlayerChromeOverlay(
                             Text(
                                 text = state.title.uppercase(),
                                 color = Color.White,
-                                fontSize = 32.sp,
+                                fontSize = if (portrait) 20.sp else 32.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -411,7 +424,7 @@ fun PlayerChromeOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(top = 6.dp),
                     ) {
-                        if (state.statsMode != "off" && state.statsLine1.isNotBlank()) {
+                        if (!portrait && state.statsMode != "off" && state.statsLine1.isNotBlank()) {
                             Column(
                                 horizontalAlignment = Alignment.End,
                                 modifier = Modifier
@@ -440,7 +453,7 @@ fun PlayerChromeOverlay(
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 0.6.sp,
                             )
-                            if (state.endsAtText.isNotBlank()) {
+                            if (!portrait && state.endsAtText.isNotBlank()) {
                                 Spacer(Modifier.height(4.dp))
                                 Text(
                                     text = state.endsAtText,
@@ -452,6 +465,10 @@ fun PlayerChromeOverlay(
                                 Spacer(Modifier.height(4.dp))
                                 Text("Вместе · ${state.together}", color = KwColors.AccentBright, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
+                        }
+                        if (PHONE) {
+                            Spacer(Modifier.width(10.dp))
+                            PlayerRoundKey(icon = Icons.Rounded.ScreenRotation, onClick = touch.onRotate, onFocused = onInteract)
                         }
                     }
                 }
@@ -468,19 +485,27 @@ fun PlayerChromeOverlay(
                                 1.0f to Color(0xF2000000),
                             ),
                         )
-                        .padding(start = 52.dp, end = 52.dp, top = 64.dp, bottom = 26.dp),
+                        .then(sides)
+                        .then(below)
+                        .padding(start = edge, end = edge, top = if (portrait) 28.dp else 64.dp, bottom = if (PHONE) 14.dp else 26.dp),
                 ) {
                     state.scrubMs?.let { ScrubTip(it, state.durationMs, state.scrubFrame, scrubPicture) }
                     // 1. Clean White Cinema Seek Bar (D-Pad ←/→ scrubs ±15s!)
-                    TvSeekBar(
-                        positionMs = shownMs,
-                        durationMs = state.durationMs,
-                        bufferedMs = state.bufferedMs,
-                        introSeg = state.introSeg,
-                        creditsSeg = state.creditsSeg,
-                        onSeekBy = onSeekBy,
-                        onFocused = onInteract,
-                    )
+                    if (PHONE) {
+                        if (state.durationMs > 0) {
+                            TouchSeekBar(shownMs, state.durationMs, state.bufferedMs, state.introSeg, state.creditsSeg, touch)
+                        }
+                    } else {
+                        TvSeekBar(
+                            positionMs = shownMs,
+                            durationMs = state.durationMs,
+                            bufferedMs = state.bufferedMs,
+                            introSeg = state.introSeg,
+                            creditsSeg = state.creditsSeg,
+                            onSeekBy = onSeekBy,
+                            onFocused = onInteract,
+                        )
+                    }
 
                     Spacer(Modifier.height(6.dp))
 
@@ -507,117 +532,120 @@ fun PlayerChromeOverlay(
 
                     Spacer(Modifier.height(14.dp))
 
-                    // 3. 3-Section Centered Control Row (kw_row + kw_middle dead center)
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        // LEFT GROUP: Zoom | Episodes | Speed | Moon DSP
-                        Row(
-                            modifier = Modifier.align(Alignment.CenterStart),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            PlayerRoundKey(
-                                icon = Icons.Rounded.AspectRatio,
-                                accent = state.zoomMode != 0,
-                                onClick = { onOpenMenu(PlayerMenu.ZOOM) },
-                                onFocused = onInteract,
-                            )
-                            PlayerSep()
-                            if (state.episodes.size > 1) {
-                                PlayerTextChip(
-                                    label = "Серии",
-                                    icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
-                                    onClick = { onOpenMenu(PlayerMenu.EPISODES) },
-                                    onFocused = onInteract,
-                                )
-                                PlayerSep()
-                            }
+                    // 3. Zoom and sound to the left, transport dead centre, tracks to the right.
+                    val leftKeys: @Composable () -> Unit = {
+                        PlayerRoundKey(
+                            icon = Icons.Rounded.AspectRatio,
+                            accent = state.zoomMode != 0,
+                            onClick = { onOpenMenu(PlayerMenu.ZOOM) },
+                            onFocused = onInteract,
+                        )
+                        PlayerSep()
+                        if (state.episodes.size > 1) {
                             PlayerTextChip(
-                                label = formatSpeed(state.speed),
-                                accent = kotlin.math.abs(state.speed - 1f) > 0.01f,
-                                onClick = { onOpenMenu(PlayerMenu.SPEED) },
+                                label = "Серии",
+                                icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                                onClick = { onOpenMenu(PlayerMenu.EPISODES) },
                                 onFocused = onInteract,
                             )
                             PlayerSep()
+                        }
+                        PlayerTextChip(
+                            label = formatSpeed(state.speed),
+                            accent = kotlin.math.abs(state.speed - 1f) > 0.01f,
+                            onClick = { onOpenMenu(PlayerMenu.SPEED) },
+                            onFocused = onInteract,
+                        )
+                        PlayerSep()
+                        PlayerRoundKey(
+                            icon = if (state.levelerMode == "strong") Icons.Rounded.DarkMode else Icons.Rounded.Bedtime,
+                            accent = state.levelerMode != "off",
+                            onClick = onCycleLeveler,
+                            onFocused = onInteract,
+                        )
+                    }
+                    val transport: @Composable () -> Unit = {
+                        if (state.episodes.size > 1) {
                             PlayerRoundKey(
-                                icon = if (state.levelerMode == "strong") Icons.Rounded.DarkMode else Icons.Rounded.Bedtime,
-                                accent = state.levelerMode != "off",
-                                onClick = onCycleLeveler,
+                                icon = Icons.Rounded.SkipPrevious,
+                                enabled = state.hasPrev,
+                                onClick = onPrevEpisode,
                                 onFocused = onInteract,
                             )
                         }
-
-                        // CENTER TRANSPORT (kw_middle): Prev / -15 / Play-Pause 60dp / +15 / Next
-                        Row(
-                            modifier = Modifier.align(Alignment.Center),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            if (state.episodes.size > 1) {
-                                PlayerRoundKey(
-                                    icon = Icons.Rounded.SkipPrevious,
-                                    enabled = state.hasPrev,
-                                    onClick = onPrevEpisode,
-                                    onFocused = onInteract,
-                                )
-                            }
+                        PlayerRoundKey(
+                            icon = Icons.Rounded.FastRewind,
+                            onClick = { skip(-1) },
+                            onFocused = onInteract,
+                        )
+                        PlayerPlayButton(
+                            isPlaying = state.isPlaying,
+                            modifier = Modifier.focusRequester(playFocusRequester),
+                            onClick = onTogglePlay,
+                            onFocused = onInteract,
+                        )
+                        PlayerRoundKey(
+                            icon = Icons.Rounded.FastForward,
+                            onClick = { skip(1) },
+                            onFocused = onInteract,
+                        )
+                        if (state.episodes.size > 1) {
                             PlayerRoundKey(
-                                icon = Icons.Rounded.FastRewind,
-                                onClick = { onSeekBy(-15_000L) },
+                                icon = Icons.Rounded.SkipNext,
+                                enabled = state.hasNext,
+                                onClick = onNextEpisode,
                                 onFocused = onInteract,
                             )
-                            PlayerPlayButton(
-                                isPlaying = state.isPlaying,
-                                modifier = Modifier.focusRequester(playFocusRequester),
-                                onClick = onTogglePlay,
-                                onFocused = onInteract,
-                            )
-                            PlayerRoundKey(
-                                icon = Icons.Rounded.FastForward,
-                                onClick = { onSeekBy(15_000L) },
-                                onFocused = onInteract,
-                            )
-                            if (state.episodes.size > 1) {
-                                PlayerRoundKey(
-                                    icon = Icons.Rounded.SkipNext,
-                                    enabled = state.hasNext,
-                                    onClick = onNextEpisode,
-                                    onFocused = onInteract,
-                                )
-                            }
                         }
-
-                        // RIGHT TRACK CHIPS (kw_tracks): | Video | Audio | Subtitles
-                        Row(
-                            modifier = Modifier.align(Alignment.CenterEnd),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+                    }
+                    val trackKeys: @Composable () -> Unit = {
+                        if (!portrait) PlayerSep()
+                        PlayerTextChip(
+                            label = state.videoChip,
+                            onClick = { onOpenMenu(PlayerMenu.QUALITY) },
+                            onFocused = onInteract,
+                        )
+                        if (state.audioOptions.isNotEmpty()) {
                             PlayerSep()
                             PlayerTextChip(
-                                label = state.videoChip,
-                                onClick = { onOpenMenu(PlayerMenu.QUALITY) },
+                                label = state.audioChip,
+                                icon = Icons.AutoMirrored.Rounded.VolumeUp,
+                                maxWidthDp = if (PHONE) 120 else 170,
+                                onClick = { onOpenMenu(PlayerMenu.AUDIO) },
                                 onFocused = onInteract,
                             )
-                            if (state.audioOptions.isNotEmpty()) {
-                                PlayerSep()
-                                PlayerTextChip(
-                                    label = state.audioChip,
-                                    icon = Icons.AutoMirrored.Rounded.VolumeUp,
-                                    maxWidthDp = 170,
-                                    onClick = { onOpenMenu(PlayerMenu.AUDIO) },
-                                    onFocused = onInteract,
-                                )
+                        }
+                        if (state.subOptions.isNotEmpty()) {
+                            PlayerSep()
+                            PlayerSubBadgeChip(
+                                code = state.subCode ?: "CC",
+                                active = state.subCode != null,
+                                onClick = { onOpenMenu(PlayerMenu.SUBS) },
+                                onFocused = onInteract,
+                            )
+                        }
+                    }
+                    val line = Alignment.CenterVertically
+                    val gap = Arrangement.spacedBy(if (PHONE) 6.dp else 12.dp)
+                    if (portrait) {
+                        // Too narrow for one line: transport above, the rest below.
+                        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Row(verticalAlignment = line, horizontalArrangement = gap) { transport() }
+                            Spacer(Modifier.height(8.dp))
+                            FlowRow(horizontalArrangement = Arrangement.Center) {
+                                Row(verticalAlignment = line) { leftKeys() }
+                                Row(verticalAlignment = line) { trackKeys() }
                             }
-                            if (state.subOptions.isNotEmpty()) {
-                                PlayerSep()
-                                PlayerSubBadgeChip(
-                                    code = state.subCode ?: "CC",
-                                    active = state.subCode != null,
-                                    onClick = { onOpenMenu(PlayerMenu.SUBS) },
-                                    onFocused = onInteract,
-                                )
-                            }
+                        }
+                    } else {
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            Row(Modifier.align(Alignment.CenterStart), verticalAlignment = line) { leftKeys() }
+                            Row(Modifier.align(Alignment.Center), verticalAlignment = line, horizontalArrangement = gap) { transport() }
+                            Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = line) { trackKeys() }
                         }
                     }
                 }
+            }
             }
         }
 
