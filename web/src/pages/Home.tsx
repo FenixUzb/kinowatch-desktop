@@ -541,46 +541,62 @@ export function HomePage({
               </div>
             </div>
           )}
-
-          {/* Hero selector rail */}
-          {filteredHero.length > 0 && (
-            <ShelfStrip
-              title={prefs.homeCoversOpen ? "В тренде — выберите для предпросмотра" : spec.hero.title}
-              items={filteredHero}
-              activeId={prefs.homeCoversOpen ? activeHero?.id : undefined}
-              onHover={(it, idx) => {
-                setHeroIdx(idx);
-                prefetchItem(it.id);
-              }}
-              onClick={(it) => openDetail(it)}
-            />
-          )}
         </section>
       )}
 
-      {/* Shelves */}
-      {spec.shelves.map((sh) => {
-        const raw = shelfData[sh.key] || [];
-        const items = sh.isContinue
-          ? raw
-          : filterContentItems(raw, prefs, { allowAnime: sh.allowAnime, allowCartoons: sh.allowCartoons });
-        if (!items.length) return null;
-        return (
-          <ShelfStrip
-            key={sh.key}
-            title={sh.title}
-            items={items}
-            isContinue={sh.isContinue}
-            onHover={(it) => prefetchItem(it.id)}
-            onClick={(it) =>
-              sh.isContinue
-                ? setQuickPlay({ item: it, season: it.season || undefined, episode: it.episode || undefined })
-                : openDetail(it)
-            }
-            onInfoClick={(it) => openDetail(it)}
-          />
-        );
-      })}
+      {/* Continue watching (swapped ahead of the trending preview rail) */}
+      {spec.shelves
+        .filter((sh) => sh.isContinue)
+        .map((sh) => {
+          const items = shelfData[sh.key] || [];
+          if (!items.length) return null;
+          return (
+            <ShelfStrip
+              key={sh.key}
+              title={sh.title}
+              items={items}
+              isContinue
+              onHover={(it) => prefetchItem(it.id)}
+              onClick={(it) =>
+                setQuickPlay({ item: it, season: it.season || undefined, episode: it.episode || undefined })
+              }
+              onInfoClick={(it) => openDetail(it)}
+            />
+          );
+        })}
+
+      {/* Hero selector rail */}
+      {!heroError && filteredHero.length > 0 && (
+        <ShelfStrip
+          title={prefs.homeCoversOpen ? "В тренде — выберите для предпросмотра" : spec.hero.title}
+          items={filteredHero}
+          activeId={prefs.homeCoversOpen ? activeHero?.id : undefined}
+          onHover={(it, idx) => {
+            setHeroIdx(idx);
+            prefetchItem(it.id);
+          }}
+          onClick={(it) => openDetail(it)}
+        />
+      )}
+
+      {/* Remaining shelves */}
+      {spec.shelves
+        .filter((sh) => !sh.isContinue)
+        .map((sh) => {
+          const raw = shelfData[sh.key] || [];
+          const items = filterContentItems(raw, prefs, { allowAnime: sh.allowAnime, allowCartoons: sh.allowCartoons });
+          if (!items.length) return null;
+          return (
+            <ShelfStrip
+              key={sh.key}
+              title={sh.title}
+              items={items}
+              onHover={(it) => prefetchItem(it.id)}
+              onClick={(it) => openDetail(it)}
+              onInfoClick={(it) => openDetail(it)}
+            />
+          );
+        })}
 
       {/* Title detail modal when "#/home/i/<id>" is active */}
       {route.itemId && (
