@@ -64,6 +64,19 @@ class KinoApi(
         }
     }
 
+    private suspend fun putJson(path: String, payload: JSONObject): JSONObject = withContext(Dispatchers.IO) {
+        val rb = payload.toString().toRequestBody(jsonMedia)
+        val req = Request.Builder().url("${baseUrl()}$path").put(rb).build()
+        http.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                val msg = runCatching { JSONObject(body).optString("error") }.getOrNull()
+                throw IllegalStateException(if (!msg.isNullOrBlank()) msg else "HTTP ${resp.code}")
+            }
+            if (body.isBlank()) JSONObject() else JSONObject(body)
+        }
+    }
+
     // Long polls have connections of their own, so that they take none from the
     // posters, and end at once when their caller is cancelled.
     private val polls by lazy { http.newBuilder().dispatcher(Dispatcher()).build() }
@@ -503,6 +516,125 @@ class KinoApi(
         runCatching { postJson("/api/discover/ramcache/clear") }
     }
 
+    suspend fun extraServers(): List<ExtraServer> {
+        val o = getJson("/api/settings")
+        return parseExtraServers(o.optJSONArray("extraServers"))
+    }
+
+    suspend fun saveExtraServers(servers: List<ExtraServer>): List<ExtraServer> {
+        val cur = getJson("/api/settings")
+        val arr = JSONArray()
+        for (srv in servers) {
+            arr.put(
+                JSONObject()
+                    .put("id", srv.id)
+                    .put("name", srv.name)
+                    .put("type", srv.type)
+                    .put("url", srv.url)
+                    .put("apiKey", srv.apiKey)
+                    .put("enabled", srv.enabled),
+            )
+        }
+        cur.put("extraServers", arr)
+        val saved = putJson("/api/settings", cur)
+        return parseExtraServers(saved.optJSONArray("extraServers"))
+    }
+
+    suspend fun testSource(server: ExtraServer): TestSourceResponse {
+        val payload = JSONObject()
+            .put("id", server.id)
+            .put("name", server.name)
+            .put("type", server.type)
+            .put("url", server.url)
+            .put("apiKey", server.apiKey)
+            .put("enabled", server.enabled)
+        val o = postJson("/api/sources/test", payload)
+        return TestSourceResponse(
+            ok = o.optBoolean("ok", false),
+            name = o.optString("name"),
+            details = o.optString("details"),
+            error = o.optString("error"),
+        )
+    }
+
+    suspend fun resolveSources(
+        title: String,
+        originalTitle: String = "",
+        year: Int = 0,
+        imdbId: String = "",
+        kinopoiskId: Int = 0,
+        isSerial: Boolean = false,
+        season: Int = 0,
+        episode: Int = 0,
+    ): ResolveSourcesResponse {
+        val payload = JSONObject()
+            .put("title", title)
+            .put("originalTitle", originalTitle)
+            .put("year", year)
+            .put("imdbId", imdbId)
+            .put("kinopoiskId", kinopoiskId)
+            .put("isSerial", isSerial)
+            .put("season", season)
+            .put("episode", episode)
+        val o = postJson("/api/sources/resolve", payload)
+        val resArr = o.optJSONArray("results") ?: JSONArray()
+        val results = List(resArr.length()) { i ->
+            val r = resArr.getJSONObject(i)
+            val stArr = r.optJSONArray("streams") ?: JSONArray()
+            val streams = List(stArr.length()) { j ->
+                val s = stArr.getJSONObject(j)
+                val subArr = s.optJSONArray("subtitles") ?: JSONArray()
+                val subs = List(subArr.length()) { k ->
+                    val sub = subArr.getJSONObject(k)
+                    StreamSubtitle(
+                        lang = sub.optString("lang"),
+                        label = sub.optString("label"),
+                        url = absoluteProxyUrl(sub.optString("url")),
+                    )
+                }.filter { it.url.isNotBlank() }
+                val rawPlay = s.optString("playUrl")
+                ExtraStream(
+                    id = s.optString("id"),
+                    title = s.optString("title"),
+                    details = s.optString("details"),
+                    playUrl = if (rawPlay.isNotBlank()) absoluteProxyUrl(rawPlay) else "",
+                    streamType = s.optString("streamType", "direct").ifBlank { "direct" },
+                    externalUrl = s.optString("externalUrl"),
+                    subtitles = subs,
+                )
+            }
+            ExtraServerResult(
+                serverId = r.optString("serverId"),
+                serverName = r.optString("serverName"),
+                serverType = r.optString("serverType"),
+                ok = r.optBoolean("ok", false),
+                error = r.optString("error"),
+                streams = streams,
+                webUrl = r.optString("webUrl"),
+            )
+        }
+        return ResolveSourcesResponse(
+            configuredCount = o.optInt("configuredCount", 0),
+            enabledCount = o.optInt("enabledCount", 0),
+            results = results,
+        )
+    }
+
+    private fun parseExtraServers(arr: JSONArray?): List<ExtraServer> {
+        if (arr == null) return emptyList()
+        return List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            ExtraServer(
+                id = o.optString("id"),
+                name = o.optString("name"),
+                type = o.optString("type", "stremio"),
+                url = o.optString("url"),
+                apiKey = o.optString("apiKey"),
+                enabled = o.optBoolean("enabled", true),
+            )
+        }
+    }
+
     private fun parseKpStatus(o: JSONObject) = KpStatus(
         loggedIn = o.optBoolean("loggedIn", false),
         pending = o.optBoolean("pending", false),
@@ -535,6 +667,8 @@ class KinoApi(
         rating = o.optDouble("rating", 0.0),
         imdbRating = o.optDouble("imdbRating", 0.0),
         kinopoiskRating = o.optDouble("kinopoiskRating", 0.0),
+        imdbId = o.optString("imdbId"),
+        kinopoiskId = o.optInt("kinopoiskId", 0),
         quality = o.optInt("quality", 0),
         voice = o.optString("voice"),
         plot = o.optString("plot"),

@@ -94,6 +94,8 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
     private var curSeason: Int = 0
     private var curEpisode: Int = 0
     private var directUrl: String = ""
+    private var directStreamType: String = "hls"
+    private var directSubtitles: List<io.github.fenixuzb.kinowatch.tv.data.StreamSubtitle> = emptyList()
     private var episodes: List<DiscoverEpisode> = emptyList()
 
     private val hudState = MutableStateFlow(PlayerHudState())
@@ -156,6 +158,8 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
         curSeason = intent.getIntExtra(EXTRA_SEASON, 0)
         curEpisode = intent.getIntExtra(EXTRA_EPISODE, 0)
         directUrl = intent.getStringExtra(EXTRA_DIRECT_URL).orEmpty()
+        directStreamType = intent.getStringExtra(EXTRA_DIRECT_STREAM_TYPE).orEmpty().ifBlank { "hls" }
+        directSubtitles = (intent.getSerializableExtra(EXTRA_DIRECT_SUBTITLES) as? ArrayList<io.github.fenixuzb.kinowatch.tv.data.StreamSubtitle>) ?: emptyList()
         episodes = (intent.getSerializableExtra(EXTRA_EPISODES) as? ArrayList<DiscoverEpisode>) ?: emptyList()
         poster = intent.getStringExtra(EXTRA_POSTER).orEmpty()
         startSec = intent.getIntExtra(EXTRA_POSITION, 0)
@@ -164,7 +168,7 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
 
     private fun begin() {
         if (directUrl.isNotBlank()) {
-            playUrl(directUrl, subtitles = emptyList(), resumeSec = 0)
+            playUrl(directUrl, subtitles = directSubtitles, resumeSec = 0, isHls = directStreamType != "direct")
         } else if (episodes.isNotEmpty()) {
             loadEpisode(curSeason, curEpisode)
         } else {
@@ -371,7 +375,7 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
         when {
             directUrl.isNotBlank() -> {
                 hudState.update { it.copy(error = null) }
-                playUrl(directUrl, subtitles = emptyList())
+                playUrl(directUrl, subtitles = directSubtitles, isHls = directStreamType != "direct")
             }
             needsQuickStart -> loadQuickStart()
             else -> loadEpisode(curSeason, curEpisode, overrideResumeSec = keptSec.takeIf { it > 3 })
@@ -745,6 +749,7 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
         subtitles: List<io.github.fenixuzb.kinowatch.tv.data.StreamSubtitle>,
         resumeSec: Int = 0,
         askResumeSec: Int = 0,
+        isHls: Boolean = true,
     ) {
         val dataSourceFactory = OkHttpDataSource.Factory(app.httpClient)
         val subConfigs = subtitles.map { s ->
@@ -755,11 +760,13 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
                 .build()
         }
 
-        val mediaItem = MediaItem.Builder()
+        val builder = MediaItem.Builder()
             .setUri(Uri.parse(url))
-            .setMimeType(MimeTypes.APPLICATION_M3U8)
             .setSubtitleConfigurations(subConfigs)
-            .build()
+        if (isHls) {
+            builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+        }
+        val mediaItem = builder.build()
 
         val mediaSource = DefaultMediaSourceFactory(dataSourceFactory).createMediaSource(mediaItem)
 
@@ -1673,6 +1680,8 @@ class PlayerActivity : ComponentActivity(), RemotePlayer {
         const val EXTRA_EPISODE = "episode"
         const val EXTRA_EPISODES = "episodes"
         const val EXTRA_DIRECT_URL = "direct_url"
+        const val EXTRA_DIRECT_STREAM_TYPE = "direct_stream_type"
+        const val EXTRA_DIRECT_SUBTITLES = "direct_subtitles"
         const val EXTRA_POSTER = "poster"
         const val EXTRA_POSITION = "position"
         private const val TV_AHEAD_SEC = 300

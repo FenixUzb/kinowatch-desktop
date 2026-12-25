@@ -50,6 +50,7 @@ import io.github.fenixuzb.kinowatch.tv.data.attempt
 import io.github.fenixuzb.kinowatch.tv.data.DiscoverDetail
 import io.github.fenixuzb.kinowatch.tv.data.DiscoverEpisode
 import io.github.fenixuzb.kinowatch.tv.data.DiscoverItem
+import io.github.fenixuzb.kinowatch.tv.data.ExtraStream
 import io.github.fenixuzb.kinowatch.tv.data.TvChannel
 import io.github.fenixuzb.kinowatch.tv.player.PlayerActivity
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvActionButton
@@ -134,6 +135,9 @@ class MainActivity : ComponentActivity() {
                     onLaunchLiveChannel = { ch ->
                         launchLiveChannel(ch)
                     },
+                    onLaunchExternalStream = { title, poster, season, episode, stream ->
+                        launchExternalStream(title, poster, season, episode, stream)
+                    },
                 )
             }
         }
@@ -174,6 +178,30 @@ class MainActivity : ComponentActivity() {
         }
         startActivity(intent)
     }
+
+    private fun launchExternalStream(
+        title: String,
+        poster: String,
+        season: Int,
+        episode: Int,
+        stream: ExtraStream,
+    ) {
+        val intent = Intent(this, PlayerActivity::class.java).apply {
+            putExtra(PlayerActivity.EXTRA_ITEM_ID, "ext_${stream.id}")
+            putExtra(PlayerActivity.EXTRA_TITLE, title)
+            putExtra(PlayerActivity.EXTRA_ORIG_TITLE, stream.details)
+            putExtra(PlayerActivity.EXTRA_MEDIA_TYPE, if (season > 0) "serial" else "movie")
+            putExtra(PlayerActivity.EXTRA_SEASON, season)
+            putExtra(PlayerActivity.EXTRA_EPISODE, episode)
+            putExtra(PlayerActivity.EXTRA_POSTER, poster)
+            putExtra(PlayerActivity.EXTRA_DIRECT_URL, stream.playUrl)
+            putExtra(PlayerActivity.EXTRA_DIRECT_STREAM_TYPE, stream.streamType)
+            if (stream.subtitles.isNotEmpty()) {
+                putExtra(PlayerActivity.EXTRA_DIRECT_SUBTITLES, ArrayList(stream.subtitles))
+            }
+        }
+        startActivity(intent)
+    }
 }
 
 @Composable
@@ -184,6 +212,7 @@ private fun TvRootScreen(
     onLaunchPlayer: (DiscoverDetail, Int, Int) -> Unit,
     onLaunchQuickItem: (DiscoverItem) -> Unit,
     onLaunchLiveChannel: (TvChannel) -> Unit,
+    onLaunchExternalStream: (String, String, Int, Int, ExtraStream) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val coreState by app.goCore.state.collectAsState()
@@ -419,6 +448,7 @@ private fun TvRootScreen(
                                 onBack = { detailStack.removeAt(detailStack.lastIndex) },
                                 onOpenItem = { item -> detailStack.add(item.id) },
                                 onPlay = onLaunchPlayer,
+                                onPlayExternal = onLaunchExternalStream,
                             )
                         }
                     }

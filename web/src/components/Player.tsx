@@ -453,6 +453,8 @@ export function Player({
   localPath,
   localInfo,
   directPlayUrl,
+  directStreamType,
+  directSubtitles,
   onChangeEpisode,
   onNextTitle,
   onClose,
@@ -468,6 +470,8 @@ export function Player({
   localPath?: string;
   localInfo?: string;
   directPlayUrl?: string;
+  directStreamType?: "hls" | "direct";
+  directSubtitles?: StreamSubtitle[];
   onChangeEpisode?: (season: number, episode: number) => void;
   onNextTitle?: (item: DiscoverItem) => void;
   onClose: () => void;
@@ -2030,9 +2034,57 @@ export function Player({
       setHlsSubs(raw.map((st, i) => ({ id: i, lang: st.lang || "", name: st.name || st.lang || `Track ${i + 1}` })));
     };
 
-    const start = (src: string, seekAfterLoad = 0) => {
+    let cleanupDirect: (() => void) | null = null;
+    const startDirectVideo = (src: string, seekAfterLoad = 0, allowHlsFallback = false) => {
       if (!alive) return;
       streamUrlRef.current = src;
+      if (hls) {
+        hls.destroy();
+        hls = null;
+        hlsRef.current = null;
+      }
+      cleanupDirect?.();
+      const onMeta = () => {
+        if (!alive) return;
+        setLoading(false);
+        setCdnRetrying(false);
+        if (seekAfterLoad > 0) {
+          try {
+            video.currentTime = seekAfterLoad;
+          } catch {
+            /* ignore */
+          }
+          void video.play().catch(() => {});
+        } else {
+          maybeStart();
+        }
+      };
+      const onErr = () => {
+        if (!alive) return;
+        if (allowHlsFallback && Hls.isSupported()) {
+          cleanupDirect?.();
+          cleanupDirect = null;
+          startHls(src, seekAfterLoad, false);
+          return;
+        }
+        setLoading(false);
+        setError(tRef.current("Playback error — try reopening."));
+      };
+      video.addEventListener("loadedmetadata", onMeta, { once: true });
+      video.addEventListener("error", onErr, { once: true });
+      cleanupDirect = () => {
+        video.removeEventListener("loadedmetadata", onMeta);
+        video.removeEventListener("error", onErr);
+      };
+      video.src = src;
+      video.load();
+    };
+
+    const startHls = (src: string, seekAfterLoad = 0, allowDirectFallback = false) => {
+      if (!alive) return;
+      streamUrlRef.current = src;
+      cleanupDirect?.();
+      cleanupDirect = null;
       if (hls) {
         hls.destroy();
         hls = null;
@@ -2233,7 +2285,7 @@ export function Player({
                     if (shouldFailover) {
                       showActionOsd(`Подключён резервный сервер: ${curPrefs.cdnBackupLabel || "CDN"}`);
                     }
-                    start(fresh.playUrl, resumePos);
+                    startHls(fresh.playUrl, resumePos, false);
                   })
                   .catch((e: any) => {
                     if (!alive) return;
@@ -2251,6 +2303,15 @@ export function Player({
             }, shouldFailover ? 1200 : 2500);
             return;
           }
+          if (
+            directPlayUrl &&
+            allowDirectFallback &&
+            (data.details === Hls.ErrorDetails.MANIFEST_PARSING_ERROR ||
+              data.details === Hls.ErrorDetails.MANIFEST_INCOMPATIBLE_CODECS_ERROR)
+          ) {
+            startDirectVideo(src, seekAfterLoad, false);
+            return;
+          }
           if (data.type === Hls.ErrorTypes.NETWORK_ERROR && retries < 3) {
             retries++;
             hls.startLoad();
@@ -2263,14 +2324,7 @@ export function Player({
         });
         hls.loadSource(src);
       } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
-        const onMeta = () => {
-          if (!alive) return;
-          setLoading(false);
-          maybeStart();
-        };
-        video.addEventListener("loadedmetadata", onMeta, { once: true });
-        video.src = src;
-        video.load();
+        startDirectVideo(src, seekAfterLoad, false);
       } else {
         setError(tRef.current("Your browser can’t play HLS video."));
       }
@@ -2278,7 +2332,12 @@ export function Player({
 
     if (directPlayUrl) {
       setHeading(title || "Спорт-ТВ");
-      start(directPlayUrl);
+      setExtSubs(directSubtitles || []);
+      if (directStreamType === "direct") {
+        startDirectVideo(directPlayUrl, 0, true);
+      } else {
+        startHls(directPlayUrl, 0, true);
+      }
     } else {
       consumeOrFetchStream(id, season, episode)
         .then((s) => {
@@ -2299,7 +2358,7 @@ export function Player({
           }
           resumeRef.current = rt;
           setResumeAt(rt);
-          start(s.playUrl);
+          startHls(s.playUrl, 0, false);
 
           // Query 4-database Skip Intro / Credits service in background
           if (typeof api.skipSegments === "function") {
@@ -2340,6 +2399,8 @@ export function Player({
       markRef.current(true, !videoRef.current, video); // still bound to the episode that actually played
       playbackKey.current = null;
       alive = false;
+      cleanupDirect?.();
+      cleanupDirect = null;
       framesRef.current?.destroy();
       framesRef.current = null;
       if (hls) hls.destroy();
@@ -2348,7 +2409,7 @@ export function Player({
       video.removeAttribute("src");
       video.load();
     };
-  }, [id, season, episode, title, directPlayUrl, attempt]);
+  }, [id, season, episode, title, directPlayUrl, directStreamType, directSubtitles, attempt]);
 
   useEffect(() => {
     showChrome();

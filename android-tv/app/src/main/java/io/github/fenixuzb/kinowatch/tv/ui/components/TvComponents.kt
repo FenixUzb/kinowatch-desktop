@@ -253,12 +253,24 @@ fun TvPosterCard(
         ) {
             AsyncImage(imgUrl, contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             if (item.missing) {
-                Text(
-                    "Нет в каталоге",
-                    color = KwColors.TextMuted,
-                    fontSize = 12.sp,
+                Column(
                     modifier = Modifier.align(Alignment.Center).padding(8.dp),
-                )
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        "Нет в каталоге",
+                        color = KwColors.TextMuted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Доп. серверы",
+                        color = if (focused) KwColors.AccentBright else KwColors.TextSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
             if (item.quality >= 2160) PictureTag("4K", Modifier.align(Alignment.TopStart).padding(8.dp))
             if (item.watched) PictureTag("✓", Modifier.align(Alignment.TopEnd).padding(8.dp), KwColors.Success)

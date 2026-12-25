@@ -316,6 +316,8 @@ fun SettingsScreen(
     var ram by remember { mutableStateOf<RamStats?>(null) }
     var probes by remember { mutableStateOf<Map<String, SpeedtestProbe>>(emptyMap()) }
     var probing by remember { mutableStateOf(false) }
+    var extraServersOpen by remember { mutableStateOf(false) }
+    var extraServersEpoch by remember { mutableIntStateOf(0) }
 
     val context = LocalContext.current
 
@@ -325,6 +327,7 @@ fun SettingsScreen(
         ram = runCatching { api.ramStats() }.getOrNull()
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = EDGE, vertical = 14.dp),
@@ -360,6 +363,13 @@ fun SettingsScreen(
 
         // What only a TV has: the phone as its remote and the launcher's row
         if (!PHONE) item { RemoteCard(api, prefs) }
+        item {
+            ExtraServersSettingsSection(
+                api = api,
+                refreshKey = extraServersEpoch,
+                onOpenManager = { extraServersOpen = true },
+            )
+        }
         if (!PHONE) item {
             SettingsCard(
                 title = "«Продолжить просмотр» на главном экране ТВ",
@@ -643,6 +653,16 @@ fun SettingsScreen(
                 },
             )
         }
+    }
+    if (extraServersOpen) {
+        ExtraServersManagerDialog(
+            api = api,
+            onDismiss = {
+                extraServersOpen = false
+                extraServersEpoch++
+            },
+        )
+    }
     }
 }
 

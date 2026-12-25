@@ -30,6 +30,7 @@ import { LangSwitcher } from "../components/LangSwitcher";
 import { QRCode } from "../components/QRCode";
 import { ThemeSwitcher } from "../components/ThemeSwitcher";
 import { InterfaceSettings } from "../components/InterfaceSettings";
+import { ExtraServersSettings } from "../components/ExtraServersSettings";
 
 type SaveState = "idle" | "saving" | "saved" | "error";
 
@@ -154,6 +155,11 @@ export function SettingsPage() {
       <InterfaceCard />
 
       <InterfaceSettings />
+
+      <ExtraServersSettings
+        servers={form.extraServers || []}
+        onChange={(next) => setNow("extraServers", next)}
+      />
 
       <div className="card space-y-4 p-5">
         <Field label={t("Default output folder")}>

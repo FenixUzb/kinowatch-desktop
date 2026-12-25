@@ -37,25 +37,39 @@ const (
 	admissionIdleShare     = 0.6
 )
 
+// ExtraServer describes a user-configured additional video or link source:
+//   - "stremio": Stremio Addon Protocol server (manifest.json + /stream/{type}/{id}.json)
+//   - "jellyfin": Jellyfin / Emby home media server (Items lookup + direct/HLS stream)
+//   - "web": external web page template with placeholders ({kp}, {imdb}, {imdb_num}, {title}, {original}, {year}, {season}, {episode})
+type ExtraServer struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Type    string `json:"type"`
+	URL     string `json:"url"`
+	APIKey  string `json:"apiKey,omitempty"`
+	Enabled bool   `json:"enabled"`
+}
+
 // Settings holds user-configurable GUI defaults persisted between sessions.
 type Settings struct {
 	OutputPath string `json:"outputPath"`
 	// WorkDir keeps intermediate download files (.ts, .tmp, .hls-tmp) outside
 	// the output/media library while downloads run. Empty = next to the output file.
-	WorkDir              string   `json:"workDir"`
-	Quality              string   `json:"quality"`
-	Container            string   `json:"container"`
-	Proxy                string   `json:"proxy"`
-	Verbosity            string   `json:"verbosity"`
-	Theme                string   `json:"theme"`
-	WatchIntervalMinutes int      `json:"watchIntervalMinutes"`
-	RamBuffer            bool     `json:"ramBuffer"`
-	RamBufferLimitMB     int      `json:"ramBufferLimitMb"`
-	CleanNaming          bool     `json:"cleanNaming"`
-	ExternalSubtitles    bool     `json:"externalSubtitles"`
-	DesktopNotifications bool     `json:"desktopNotifications"`
-	AllowLAN             bool     `json:"allowLan"`
-	LibraryDirs          []string `json:"libraryDirs"`
+	WorkDir              string        `json:"workDir"`
+	Quality              string        `json:"quality"`
+	Container            string        `json:"container"`
+	Proxy                string        `json:"proxy"`
+	Verbosity            string        `json:"verbosity"`
+	Theme                string        `json:"theme"`
+	WatchIntervalMinutes int           `json:"watchIntervalMinutes"`
+	RamBuffer            bool          `json:"ramBuffer"`
+	RamBufferLimitMB     int           `json:"ramBufferLimitMb"`
+	CleanNaming          bool          `json:"cleanNaming"`
+	ExternalSubtitles    bool          `json:"externalSubtitles"`
+	DesktopNotifications bool          `json:"desktopNotifications"`
+	AllowLAN             bool          `json:"allowLan"`
+	LibraryDirs          []string      `json:"libraryDirs"`
+	ExtraServers         []ExtraServer `json:"extraServers,omitempty"`
 }
 
 func defaultSettings() Settings {
@@ -188,6 +202,7 @@ func (s *settingsStore) load() {
 		merged.WatchIntervalMinutes = clampWatchInterval(loaded.WatchIntervalMinutes)
 	}
 	merged.LibraryDirs = loaded.LibraryDirs
+	merged.ExtraServers = normalizeExtraServers(loaded.ExtraServers)
 	s.cur = merged
 }
 
@@ -221,6 +236,7 @@ func (s *settingsStore) save(in Settings) (Settings, error) {
 	in.Theme = normalizeThemeSetting(in.Theme)
 	in.WatchIntervalMinutes = clampWatchInterval(in.WatchIntervalMinutes)
 	in.RamBufferLimitMB = clampRamLimitMB(in.RamBufferLimitMB)
+	in.ExtraServers = normalizeExtraServers(in.ExtraServers)
 	in = cloneSettings(in)
 	if s.path == "" {
 		s.cur = in
@@ -415,5 +431,8 @@ func splitShellArgs(s string) []string {
 
 func cloneSettings(s Settings) Settings {
 	s.LibraryDirs = append([]string(nil), s.LibraryDirs...)
+	if s.ExtraServers != nil {
+		s.ExtraServers = append([]ExtraServer(nil), s.ExtraServers...)
+	}
 	return s
 }

@@ -112,7 +112,7 @@ internal fun RemoteCard(api: KinoApi, prefs: TvPrefs) {
     }
 }
 
-private fun qrCode(text: String): Bitmap {
+internal fun qrCode(text: String): Bitmap {
     val m = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.MARGIN to 2))
     val pixels = IntArray(m.width * m.height) { i ->
         if (m.get(i % m.width, i / m.width)) android.graphics.Color.BLACK else android.graphics.Color.WHITE

@@ -29,6 +29,8 @@ data class DiscoverItem(
     val rating: Double = 0.0,
     val imdbRating: Double = 0.0,
     val kinopoiskRating: Double = 0.0,
+    val imdbId: String = "",
+    val kinopoiskId: Int = 0,
     val quality: Int = 0,
     val voice: String = "",
     val plot: String = "",
@@ -185,3 +187,45 @@ data class HomeDevice(val addr: String, val name: String, val tv: Boolean, val p
 data class ReadAhead(val untilSec: Double, val bytes: Long, val active: Boolean, val complete: Boolean, val capped: Boolean)
 
 data class RemoteAccess(val port: Int, val path: String)
+
+data class ExtraServer(
+    val id: String = "",
+    val name: String = "",
+    val type: String = "stremio", // stremio | jellyfin | web
+    val url: String = "",
+    val apiKey: String = "",
+    val enabled: Boolean = true,
+)
+
+data class ExtraStream(
+    val id: String,
+    val title: String,
+    val details: String = "",
+    val playUrl: String = "",
+    val streamType: String = "direct", // hls | direct
+    val externalUrl: String = "",
+    val subtitles: List<StreamSubtitle> = emptyList(),
+)
+
+data class ExtraServerResult(
+    val serverId: String,
+    val serverName: String,
+    val serverType: String,
+    val ok: Boolean,
+    val error: String = "",
+    val streams: List<ExtraStream> = emptyList(),
+    val webUrl: String = "",
+)
+
+data class ResolveSourcesResponse(
+    val configuredCount: Int,
+    val enabledCount: Int,
+    val results: List<ExtraServerResult>,
+)
+
+data class TestSourceResponse(
+    val ok: Boolean,
+    val name: String = "",
+    val details: String = "",
+    val error: String = "",
+)

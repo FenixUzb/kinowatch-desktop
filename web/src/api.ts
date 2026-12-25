@@ -136,6 +136,61 @@ export interface UpdateStatus {
   note?: string;
 }
 
+export type ExtraServerType = "stremio" | "jellyfin" | "web";
+
+export interface ExtraServer {
+  id: string;
+  name: string;
+  type: ExtraServerType;
+  url: string;
+  apiKey?: string;
+  enabled: boolean;
+}
+
+export interface ResolveSourcesRequest {
+  title: string;
+  originalTitle?: string;
+  year?: number;
+  imdbId?: string;
+  kinopoiskId?: number;
+  isSerial?: boolean;
+  season?: number;
+  episode?: number;
+}
+
+export interface ExtraStream {
+  id: string;
+  title: string;
+  details?: string;
+  playUrl?: string;
+  streamType?: "hls" | "direct";
+  externalUrl?: string;
+  subtitles?: StreamSubtitle[];
+}
+
+export interface ExtraServerResult {
+  serverId: string;
+  serverName: string;
+  serverType: ExtraServerType;
+  ok: boolean;
+  error?: string;
+  streams?: ExtraStream[];
+  webUrl?: string;
+}
+
+export interface ResolveSourcesResponse {
+  configuredCount: number;
+  enabledCount: number;
+  results: ExtraServerResult[];
+}
+
+export interface TestSourceResponse {
+  ok: boolean;
+  name?: string;
+  details?: string;
+  error?: string;
+}
+
 export interface Settings {
   outputPath: string;
   workDir: string;
@@ -152,6 +207,7 @@ export interface Settings {
   desktopNotifications?: boolean;
   allowLan?: boolean;
   libraryDirs: string[] | null;
+  extraServers?: ExtraServer[] | null;
 }
 
 export interface DiskUsage {
@@ -773,7 +829,11 @@ async function req<T>(method: string, path: string, body?: unknown, opts: ReqOpt
 // flush while leaving Settings. A rejected write must not block later edits.
 let settingsWriteTail: Promise<unknown> = Promise.resolve();
 function saveSettingsInOrder(settings: Settings): Promise<Settings> {
-  const payload = { ...settings, libraryDirs: settings.libraryDirs ? [...settings.libraryDirs] : settings.libraryDirs };
+  const payload = {
+    ...settings,
+    libraryDirs: settings.libraryDirs ? [...settings.libraryDirs] : settings.libraryDirs,
+    extraServers: settings.extraServers ? settings.extraServers.map((s) => ({ ...s })) : settings.extraServers,
+  };
   const result = settingsWriteTail.then(() => req<Settings>("PUT", "/api/settings", payload));
   settingsWriteTail = result.catch(() => undefined);
   return result;
@@ -992,6 +1052,10 @@ export const api = {
     req<SpeedtestResult>("GET", `/api/speedtest/probe?loc=${encodeURIComponent(loc)}`, undefined, { timeoutMs: 10000 }),
   openExternalPlayer: (playUrl: string, title = "", player = "auto") =>
     req<{ ok: boolean; player: string }>("POST", "/api/player/external", { playUrl, title, player }),
+  resolveSources: (payload: ResolveSourcesRequest) =>
+    req<ResolveSourcesResponse>("POST", "/api/sources/resolve", payload, { timeoutMs: 20_000 }),
+  testSource: (server: ExtraServer) =>
+    req<TestSourceResponse>("POST", "/api/sources/test", server, { timeoutMs: 15_000 }),
   saveScreenshot: (dataUrl: string, filename: string) =>
     req<{ ok: boolean; path: string; dir: string; filename: string }>("POST", "/api/player/screenshot", {
       dataUrl,

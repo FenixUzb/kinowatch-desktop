@@ -29,6 +29,11 @@ const RU: Record<string, string> = {
   "Collapse sidebar": "Свернуть панель",
   "{n} days left": "осталось {n} дн.",
   "No subscription": "Нет подписки",
+  "Extra servers": "Доп. серверы",
+  "Add server": "Добавить сервер",
+  "No extra servers configured yet.": "Дополнительные серверы пока не добавлены.",
+  "Add Stremio addons, your Jellyfin server, or web URL templates. Direct streams play inside the built-in player for any title and for missing series parts.":
+    "Подключите Stremio-аддоны, свой сервер Jellyfin или внешние веб-шаблоны — потоки воспроизводятся прямо во встроенном плеере для любого тайтла и карточек «Нет в каталоге».",
   "Checking subscription…": "Проверка подписки…",
   "Can't reach kino.watch": "Нет связи с kino.watch",
   "ffmpeg ready": "ffmpeg готов",

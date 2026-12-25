@@ -102,6 +102,9 @@ type Server struct {
 	// In-RAM LRU caches for posters (256 MB) and kino.watch API JSON (64 MB).
 	imgCache *ramCache
 	apiCache *ramCache
+
+	// Ephemeral registry of resolved streams and subtitles from user-configured extra servers.
+	extStreams *extStreamStore
 }
 
 // NewServer builds the HTTP handler. static is the embedded frontend (rooted at
@@ -125,8 +128,9 @@ func NewServer(version string, static fs.FS) *Server {
 		devices:  newDeviceStore(),
 		hlsKey:   randomKey(32),
 		hlsSem:   make(chan struct{}, budget("KINOWATCH_HLS_CONCURRENCY", 6, 4)),
-		imgCache: newRAMCache(int64(budget("KINOWATCH_IMG_CACHE_MB", 256, 48)) << 20),
-		apiCache: newRAMCache(int64(budget("KINOWATCH_API_CACHE_MB", 64, 12)) << 20),
+		imgCache:   newRAMCache(int64(budget("KINOWATCH_IMG_CACHE_MB", 256, 48)) << 20),
+		apiCache:   newRAMCache(int64(budget("KINOWATCH_API_CACHE_MB", 64, 12)) << 20),
+		extStreams: newExtStreamStore(),
 	}
 	s.prefetch = newPrefetcher(s.fetchSegment, s.prefetchLimit)
 	s.unsent = newUnsentMarks(unsentPath(), s.sendUnsentMarks)
@@ -316,6 +320,12 @@ func (s *Server) routes() {
 	mux.HandleFunc("POST /api/hls/prefetch", s.handlePrefetch)
 	mux.HandleFunc("DELETE /api/hls/prefetch", s.handlePrefetchStop)
 	mux.HandleFunc("GET /api/subtitle", s.handleSubtitleProxy)
+	mux.HandleFunc("POST /api/sources/resolve", s.handleSourcesResolve)
+	mux.HandleFunc("POST /api/sources/test", s.handleSourcesTest)
+	mux.HandleFunc("GET /api/ext/stream/{token}", s.handleExtStream)
+	mux.HandleFunc("HEAD /api/ext/stream/{token}", s.handleExtStream)
+	mux.HandleFunc("GET /api/ext/stream/{token}/hls", s.handleExtHLS)
+	mux.HandleFunc("GET /api/ext/sub/{token}", s.handleExtSubtitle)
 	mux.HandleFunc("POST /api/player/lease", s.handlePlaybackLease)
 	mux.HandleFunc("POST /api/player/external", s.handleExternalPlayer)
 	mux.HandleFunc("POST /api/player/screenshot", s.handleSaveScreenshot)

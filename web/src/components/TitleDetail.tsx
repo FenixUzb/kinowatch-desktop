@@ -24,6 +24,7 @@ import {
   MonitorPlay,
   Play,
   Rss,
+  Server,
   Sparkles,
   ThumbsDown,
   ThumbsUp,
@@ -61,6 +62,7 @@ import { Ratings } from "./Ratings";
 import { Player } from "./Player";
 import { QuickPlayer } from "./QuickPlayer";
 import { SeriesRow } from "./SeriesRow";
+import { ExtraSourcesModal, type ExtraPlaySelection, type ExtraSourceTarget } from "./ExtraSourcesModal";
 import { AudioPicker } from "./AudioPicker";
 import { SeasonAudioPicker } from "./SeasonAudioPicker";
 import { chosenSeasonAudios, rememberSeasonAudio, seasonAudioIssue, seedSeasonAudio, type SeasonAudioSelection } from "../lib/seasonAudio";
@@ -233,6 +235,8 @@ export function TitleDetail({
   // When set, the in-app player is open for this title (a serial episode, or the
   // whole title for a movie when season/episode are undefined).
   const [playing, setPlaying] = useState<{ season?: number; episode?: number } | null>(null);
+  const [extraTarget, setExtraTarget] = useState<ExtraSourceTarget | null>(null);
+  const [extPlay, setExtPlay] = useState<ExtraPlaySelection | null>(null);
 
   // Extras: watchlist bell, voting, Trailer, Comments, Person filmography.
   const [inWatchlist, setInWatchlist] = useState(false);
@@ -278,6 +282,8 @@ export function TitleDetail({
     setCommentsOpen(false);
     setComments([]);
     setPersonView(null);
+    setExtraTarget(null);
+    setExtPlay(null);
     if (typeof api.itemBookmarks === "function") {
       api
         .itemBookmarks(id)
@@ -1301,6 +1307,34 @@ export function TitleDetail({
                       </button>
                     )}
 
+                    {typeof api.resolveSources === "function" && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExtraTarget({
+                            title: detail.title,
+                            originalTitle: detail.originalTitle,
+                            year: detail.year,
+                            imdbId: detail.imdbId,
+                            kinopoiskId: detail.kinopoiskId,
+                            poster: detail.poster,
+                            isSerial,
+                            season: resumeAt.season,
+                            episode: resumeAt.episode,
+                            seasons: detail.seasons?.map((s) => ({
+                              number: s.number,
+                              episodes: s.episodes.map((e) => ({ episode: e.episode, title: e.title })),
+                            })),
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-full border border-white/12 bg-white/6 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-gold-400/45 hover:bg-white/12 hover:text-pure"
+                        title={t("Extra servers")}
+                      >
+                        <Server className="h-3.5 w-3.5" />
+                        {t("Extra servers")}
+                      </button>
+                    )}
+
                     {typeof api.voteItem === "function" && (
                       <div className="inline-flex items-center overflow-hidden rounded-full border border-white/12 bg-white/5">
                         <button
@@ -1932,7 +1966,27 @@ export function TitleDetail({
 
               {series.length > 1 && (
                 <Section icon={<Film className="h-4 w-4" />} title={t("From the same series")} hint={t("by year of release")}>
-                  <SeriesRow items={series} onPick={onPick} />
+                  <SeriesRow
+                    items={series}
+                    onPick={onPick}
+                    onPickMissing={
+                      typeof api.resolveSources === "function"
+                        ? (missingItem) =>
+                            setExtraTarget({
+                              title: missingItem.title,
+                              originalTitle: missingItem.originalTitle,
+                              year: missingItem.year,
+                              imdbId: missingItem.imdbId,
+                              kinopoiskId: missingItem.kinopoiskId,
+                              poster: missingItem.poster,
+                              isSerial: missingItem.isSerial,
+                              season: missingItem.isSerial ? 1 : undefined,
+                              episode: missingItem.isSerial ? 1 : undefined,
+                              missing: true,
+                            })
+                        : undefined
+                    }
+                  />
                 </Section>
               )}
 
@@ -2116,6 +2170,30 @@ export function TitleDetail({
           onPick(it);
         }}
         onClose={() => setPlaying(null)}
+      />
+    )}
+    {extraTarget && (
+      <ExtraSourcesModal
+        target={extraTarget}
+        onClose={() => setExtraTarget(null)}
+        onPlayStream={(sel) => {
+          setExtraTarget(null);
+          setExtPlay(sel);
+        }}
+      />
+    )}
+    {extPlay && (
+      <Player
+        key={extPlay.url}
+        id={`ext:${extPlay.title}`}
+        title={extPlay.title}
+        poster={extPlay.poster}
+        season={extPlay.season}
+        episode={extPlay.episode}
+        directPlayUrl={extPlay.url}
+        directStreamType={extPlay.streamType}
+        directSubtitles={extPlay.subtitles}
+        onClose={() => setExtPlay(null)}
       />
     )}
     {nextTitle && <QuickPlayer key={nextTitle.id} item={nextTitle} onClose={() => setNextTitle(null)} />}

@@ -59,6 +59,7 @@ fun DetailScreen(
     onBack: () -> Unit,
     onOpenItem: (DiscoverItem) -> Unit,
     onPlay: (detail: DiscoverDetail, season: Int, episode: Int) -> Unit,
+    onPlayExternal: (title: String, poster: String, season: Int, episode: Int, stream: ExtraStream) -> Unit = { _, _, _, _, _ -> },
 ) {
     val scope = rememberCoroutineScope()
     var detail by remember(itemId) { mutableStateOf<DiscoverDetail?>(null) }
@@ -73,12 +74,17 @@ fun DetailScreen(
     var folders by remember(itemId) { mutableStateOf<List<DiscoverBookmark>>(emptyList()) }
     var memberIds by remember(itemId) { mutableStateOf<Set<String>>(emptySet()) }
     var statusToast by remember(itemId) { mutableStateOf<String?>(null) }
+    var extraTarget by remember(itemId) { mutableStateOf<ExtraSourceTarget?>(null) }
 
     val watchFocus = remember { FocusRequester() }
     val list = remember(itemId) { LazyListState() }
 
     BackHandler {
-        if (bookmarkDialog) bookmarkDialog = false else onBack()
+        when {
+            extraTarget != null -> extraTarget = null
+            bookmarkDialog -> bookmarkDialog = false
+            else -> onBack()
+        }
     }
 
     LaunchedEffect(itemId) {
@@ -257,6 +263,24 @@ fun DetailScreen(
                                         }
                                     },
                                 )
+                                TvActionButton(
+                                    text = "Доп. серверы",
+                                    icon = Icons.Rounded.Dns,
+                                    quiet = !PHONE,
+                                    onClick = {
+                                        extraTarget = ExtraSourceTarget(
+                                            title = d.item.title,
+                                            originalTitle = d.item.originalTitle,
+                                            year = d.item.year,
+                                            imdbId = d.item.imdbId,
+                                            kinopoiskId = d.item.kinopoiskId,
+                                            poster = d.item.poster,
+                                            isSerial = d.seasons.isNotEmpty() || d.item.isSerial,
+                                            season = nextEp?.season ?: d.seasons.firstOrNull()?.number ?: 0,
+                                            episode = nextEp?.episode ?: d.seasons.firstOrNull()?.episodes?.firstOrNull()?.episode ?: 0,
+                                        )
+                                    },
+                                )
                             }
                             if (!PHONE) {
                                 Spacer(Modifier.height(4.dp))
@@ -333,7 +357,23 @@ fun DetailScreen(
                                             },
                                         ),
                                         imgUrl = if (part.missing) "" else api.imgUrl(part.poster),
-                                        onClick = { if (!part.missing && !part.current) onOpenItem(part) },
+                                        onClick = {
+                                            if (part.missing) {
+                                                extraTarget = ExtraSourceTarget(
+                                                    title = part.title,
+                                                    originalTitle = part.originalTitle,
+                                                    year = part.year,
+                                                    imdbId = part.imdbId,
+                                                    kinopoiskId = part.kinopoiskId,
+                                                    isSerial = part.isSerial,
+                                                    season = if (part.isSerial) 1 else 0,
+                                                    episode = if (part.isSerial) 1 else 0,
+                                                    missing = true,
+                                                )
+                                            } else if (!part.current) {
+                                                onOpenItem(part)
+                                            }
+                                        },
                                     )
                                 }
                             } }
@@ -425,6 +465,15 @@ fun DetailScreen(
                         )
                     }
                 }
+            }
+
+            extraTarget?.let { target ->
+                ExtraSourcesDialog(
+                    target = target,
+                    api = api,
+                    onDismiss = { extraTarget = null },
+                    onPlayStream = onPlayExternal,
+                )
             }
 
             // Transient toast banner
