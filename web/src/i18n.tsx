@@ -420,6 +420,12 @@ const RU: Record<string, string> = {
   "Download ({n})": "Скачать ({n})",
   "Select at least one episode": "Выберите хотя бы один эпизод",
   Similar: "Похожее",
+  "From the same series": "Из этой серии",
+  "by year of release": "по годам выхода",
+  "You are here": "Вы здесь",
+  "Next part": "Следующая",
+  "not in the catalog": "нет в каталоге",
+  "Next in the series": "Следующая часть серии",
 
   // Catalog v2 — filter, collections, history
   History: "История",

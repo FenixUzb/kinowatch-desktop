@@ -38,7 +38,8 @@ import {
   PlayerIconSubBadge,
   PlayerIconZoom,
 } from "./PlayerIcons";
-import { api, imgURL, isNavigationAbort, type PrefetchStatus, SkipSegment, type StreamSubtitle } from "../api";
+import { api, imgURL, isNavigationAbort, type DiscoverItem, type PrefetchStatus, SkipSegment, type StreamSubtitle } from "../api";
+import { nextPart } from "../lib/series";
 import { skipIntroMode } from "../lib/skip";
 import { wantsPrefetch } from "../lib/prefetch";
 import { previewLevelUrl, SeekFrames } from "../lib/seekFrames";
@@ -453,6 +454,7 @@ export function Player({
   localInfo,
   directPlayUrl,
   onChangeEpisode,
+  onNextTitle,
   onClose,
 }: {
   id: string;
@@ -467,6 +469,7 @@ export function Player({
   localInfo?: string;
   directPlayUrl?: string;
   onChangeEpisode?: (season: number, episode: number) => void;
+  onNextTitle?: (item: DiscoverItem) => void;
   onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -2744,6 +2747,25 @@ export function Player({
     stopAfter !== 1 &&
     ((duration > 120 && current > 30 && remainingSec <= 20) || !!activeDbOutroSeg);
 
+  // Nothing left in this title: offer the next part of the series. It never
+  // starts by itself, unlike an episode.
+  const [nextTitle, setNextTitle] = useState<DiscoverItem | null>(null);
+  const canGoOn = !!onNextTitle && !nextEp && !localPath && !directPlayUrl && duration > 300;
+  const nearEnd = canGoOn && remainingSec <= 300;
+  useEffect(() => {
+    if (!nearEnd) return;
+    let alive = true;
+    api
+      .discoverSeries(id)
+      .then((r) => alive && setNextTitle(nextPart(r.items || [])))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [nearEnd, id]);
+  const showNextTitle =
+    nearEnd && !!nextTitle && !error && !askResume && !nextCanceled && stopAfter !== 1 && remainingSec <= 30;
+
   // Floating Skip Intro pill, see lib/skip.ts.
   const skipMode = skipIntroMode({
     current,
@@ -3177,6 +3199,35 @@ export function Player({
                 type="button"
                 className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#7FBCFF] px-3.5 py-2 text-xs font-bold text-[#07101C] transition hover:brightness-110"
                 onClick={() => goTo(nextEp)}
+              >
+                <Play className="h-3.5 w-3.5 fill-current" /> {t("Watch now")}
+              </button>
+              <button
+                type="button"
+                className="rounded-xl border border-white/15 bg-white/8 px-3.5 py-2 text-xs font-medium text-white/90 transition hover:bg-white/16"
+                onClick={() => setNextCanceled(true)}
+              >
+                {t("Cancel")}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {showNextTitle && nextTitle && (
+          <div
+            data-testid="next-title-overlay"
+            className="kw-p-popover absolute bottom-40 right-7 z-20 w-80 rounded-2xl p-4 text-left text-white sm:right-14"
+          >
+            <p className="text-[11px] text-white/70">{t("Next in the series")}</p>
+            <p className="mt-1 truncate text-sm font-semibold text-white">
+              {nextTitle.title}
+              {nextTitle.year > 0 ? ` (${nextTitle.year})` : ""}
+            </p>
+            <div className="mt-3.5 flex items-center gap-2">
+              <button
+                type="button"
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#7FBCFF] px-3.5 py-2 text-xs font-bold text-[#07101C] transition hover:brightness-110"
+                onClick={() => onNextTitle?.(nextTitle)}
               >
                 <Play className="h-3.5 w-3.5 fill-current" /> {t("Watch now")}
               </button>

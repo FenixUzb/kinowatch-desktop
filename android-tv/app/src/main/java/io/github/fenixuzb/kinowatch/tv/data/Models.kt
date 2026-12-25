@@ -42,9 +42,19 @@ data class DiscoverItem(
     val watchedAt: Long = 0, // unix seconds, in the history only
     val watchedTime: Int = 0, // seconds, in the history only
     val duration: Int = 0, // seconds, in the history only
+    // In the list of one series only.
+    val current: Boolean = false,
+    val watched: Boolean = false,
+    val missing: Boolean = false, // not in the catalog; has no id
 ) {
     val left: Int get() = if (watchedTime > 0) (duration - watchedTime).coerceAtLeast(0) else 0
     val progress: Float get() = if (duration > 0) (watchedTime.toFloat() / duration).coerceIn(0f, 1f) else 0f
+}
+
+/** The next part of a series that can be watched, in the order of release. */
+fun List<DiscoverItem>.nextPart(): DiscoverItem? {
+    val at = indexOfFirst { it.current }
+    return if (at < 0) null else drop(at + 1).firstOrNull { !it.missing }
 }
 
 data class DiscoverEpisode(

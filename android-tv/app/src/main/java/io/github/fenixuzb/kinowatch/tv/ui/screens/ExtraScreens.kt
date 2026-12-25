@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -264,6 +265,9 @@ fun TvChannelsScreen(
         contentPadding = PaddingValues(horizontal = EDGE, vertical = 12.dp),
         modifier = Modifier.fillMaxSize(),
     ) {
+        if (!PHONE) item(span = { GridItemSpan(maxLineSpan) }) {
+            Text("Спорт-ТВ и каналы", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+        }
         items(channels, key = { it.id }) { ch ->
             var focused by remember { mutableStateOf(false) }
             Row(

@@ -10,7 +10,6 @@ import {
   Layers,
   MonitorPlay,
   Music,
-  Radio,
   Smile,
   Sparkles,
   Tv,
@@ -38,7 +37,6 @@ export type HomeTabKey =
   | "tab_shows"
   | "tab_concerts"
   | "tab_collections"
-  | "tab_tv"
   | "tab_bookmarks"
   | "tab_history"
   | "tab_library";
@@ -54,7 +52,7 @@ export interface HomeTabDef {
 export const ALL_HOME_TABS: HomeTabDef[] = [
   { key: "tab_movies", label: "Фильмы", icon: Film, defaultOn: true, isHomeShelf: true },
   { key: "tab_serials", label: "Сериалы", icon: Clapperboard, defaultOn: true, isHomeShelf: true },
-  { key: "tab_watching", label: "Я смотрю", icon: Eye, defaultOn: true, isHomeShelf: false },
+  { key: "tab_history", label: "История", icon: History, defaultOn: true, isHomeShelf: false },
   { key: "tab_cartoons", label: "Мультфильмы", icon: Smile, defaultOn: true, isHomeShelf: true },
   { key: "tab_4k", label: "4K", icon: MonitorPlay, defaultOn: true, isHomeShelf: true },
   { key: "tab_docs", label: "Документальные", icon: Globe, defaultOn: false, isHomeShelf: true },
@@ -62,9 +60,8 @@ export const ALL_HOME_TABS: HomeTabDef[] = [
   { key: "tab_shows", label: "ТВ шоу", icon: Tv, defaultOn: false, isHomeShelf: true },
   { key: "tab_concerts", label: "Концерты", icon: Music, defaultOn: false, isHomeShelf: true },
   { key: "tab_collections", label: "Подборки", icon: Layers, defaultOn: true, isHomeShelf: false },
-  { key: "tab_tv", label: "Спорт-ТВ", icon: Radio, defaultOn: false, isHomeShelf: false },
   { key: "tab_bookmarks", label: "Закладки", icon: Bookmark, defaultOn: false, isHomeShelf: false },
-  { key: "tab_history", label: "История", icon: History, defaultOn: false, isHomeShelf: false },
+  { key: "tab_watching", label: "Я смотрю", icon: Eye, defaultOn: false, isHomeShelf: false },
   { key: "tab_library", label: "Загрузки", icon: Download, defaultOn: false, isHomeShelf: false },
 ];
 
@@ -80,6 +77,7 @@ export interface Prefs {
   homeAutoTrailers: boolean;
   homeRowItems: 10 | 20;
   enabledTabs: HomeTabKey[];
+  historyInHeader: boolean; // "История" has taken the place of "Я смотрю" once
   // Content filters (ContentPrefs + CountryRule)
   hideAnime: boolean;
   hideCartoons: boolean;
@@ -115,6 +113,7 @@ export const DEFAULT_PREFS: Prefs = {
   homeAutoTrailers: false,
   homeRowItems: 20,
   enabledTabs: ALL_HOME_TABS.filter((t) => t.defaultOn).map((t) => t.key),
+  historyInHeader: true,
   hideAnime: false,
   hideCartoons: false,
   hideIndian: false,
@@ -140,14 +139,25 @@ const STORAGE_KEY = "kw.prefs.v1";
 const OLD_STORAGE_KEY = "kw.modPrefs.v1";
 const listeners = new Set<() => void>();
 
+// Header tabs saved before 1.3.0 have "Я смотрю" where "История" belongs now.
+// Changed once: whoever puts it back in the settings keeps it.
+function historyFirst(saved: Partial<Prefs>): Partial<Prefs> {
+  if (saved.historyInHeader || !saved.enabledTabs) return saved;
+  const has = saved.enabledTabs.includes("tab_history");
+  const enabledTabs = has
+    ? saved.enabledTabs
+    : saved.enabledTabs.map((key) => (key === "tab_watching" ? "tab_history" : key));
+  return { ...saved, enabledTabs, historyInHeader: true };
+}
+
 export function readPrefs(): Prefs {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return { ...DEFAULT_PREFS, ...(JSON.parse(raw) as Partial<Prefs>) };
+    if (raw) return { ...DEFAULT_PREFS, ...historyFirst(JSON.parse(raw) as Partial<Prefs>) };
     const old = JSON.parse(localStorage.getItem(OLD_STORAGE_KEY) || "{}");
     return {
       ...DEFAULT_PREFS,
-      ...old,
+      ...historyFirst(old),
       headerStyle: old.headerStyle === "classic" ? "solid" : "translucent",
     };
   } catch {

@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.fenixuzb.kinowatch.tv.data.DiscoverEpisode
+import io.github.fenixuzb.kinowatch.tv.data.DiscoverItem
 import io.github.fenixuzb.kinowatch.tv.data.SkipSegment
 import io.github.fenixuzb.kinowatch.tv.ui.PHONE
 import io.github.fenixuzb.kinowatch.tv.ui.components.TvActionButton
@@ -93,6 +94,7 @@ data class PlayerHudState(
     val currentSeason: Int = 0,
     val currentEpisode: Int = 0,
     val nextEpisode: DiscoverEpisode? = null,
+    val nextTitle: DiscoverItem? = null, // the next part of the series, after the last episode or the film
     val introSeg: SkipSegment? = null,
     val creditsSeg: SkipSegment? = null,
     val showSkipIntro: Boolean = false,
@@ -274,7 +276,7 @@ fun PlayerChromeOverlay(
         }
 
         // Next Episode Countdown Card near end credits
-        if (state.showNextCard && state.nextEpisode != null && state.error == null) {
+        if (state.showNextCard && (state.nextEpisode != null || state.nextTitle != null) && state.error == null) {
             val ep = state.nextEpisode
             // With the bar hidden the card takes the focus, so OK means "watch".
             LaunchedEffect(chromeVisible) {
@@ -294,11 +296,11 @@ fun PlayerChromeOverlay(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Следующая серия через ${remSec}с", color = KwColors.TextSecondary, fontSize = 12.sp)
-                    Text("S${ep.season}E${ep.episode}", color = KwColors.Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(if (ep != null) "Следующая серия через ${remSec}с" else "Следующая часть", color = KwColors.TextSecondary, fontSize = 12.sp)
+                    Text(if (ep != null) "S${ep.season}E${ep.episode}" else "${state.nextTitle?.year ?: ""}", color = KwColors.Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
                 Text(
-                    text = ep.title.ifBlank { "Серия ${ep.episode}" },
+                    text = if (ep != null) ep.title.ifBlank { "Серия ${ep.episode}" } else state.nextTitle?.title.orEmpty(),
                     color = Color.White,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,

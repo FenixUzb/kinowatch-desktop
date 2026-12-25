@@ -1,4 +1,4 @@
-import{t as e}from"./index-DaqItDmU.js";var t=e(((e,t,n)=>{var r;(function(n,i){typeof e==`object`&&typeof t==`object`?t.exports=i():typeof r==`function`&&r.amd?r([],i):typeof e==`object`?e["anime4k-webgpu"]=i():n[`anime4k-webgpu`]=i()})(n,(()=>(()=>{var e={3573:(e,t,n)=>{n.r(t),n.d(t,{default:()=>r});let r=`@group(0) @binding(0) var tex_in: texture_2d<f32>; // Kernel-Y output\r
+import{t as e}from"./index-CKqC6l4L.js";var t=e(((e,t,n)=>{var r;(function(n,i){typeof e==`object`&&typeof t==`object`?t.exports=i():typeof r==`function`&&r.amd?r([],i):typeof e==`object`?e["anime4k-webgpu"]=i():n[`anime4k-webgpu`]=i()})(n,(()=>(()=>{var e={3573:(e,t,n)=>{n.r(t),n.d(t,{default:()=>r});let r=`@group(0) @binding(0) var tex_in: texture_2d<f32>; // Kernel-Y output\r
 @group(0) @binding(1) var tex_lum: texture_2d<f32>; // lumination texture\r
 @group(0) @binding(2) var tex_original: texture_2d<f32>;\r
 @group(0) @binding(3) var tex_out: texture_storage_2d<rgba16float, write>;\r

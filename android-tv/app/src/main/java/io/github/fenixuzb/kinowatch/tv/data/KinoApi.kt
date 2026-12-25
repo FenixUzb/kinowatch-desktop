@@ -349,6 +349,10 @@ class KinoApi(
         return parseItems(getJson("/api/discover/similar?id=${enc(id)}").optJSONArray("items"))
     }
 
+    suspend fun discoverSeries(id: String): List<DiscoverItem> {
+        return parseItems(getJson("/api/discover/series?id=${enc(id)}").optJSONArray("items"))
+    }
+
     suspend fun discoverTV(): List<TvChannel> {
         val arr = getJson("/api/discover/tv").optJSONArray("items") ?: return emptyList()
         return List(arr.length()) { i ->
@@ -544,6 +548,9 @@ class KinoApi(
         watchedAt = o.optLong("watchedAt", 0L),
         watchedTime = o.optInt("watchedTime", 0),
         duration = o.optInt("duration", 0),
+        current = o.optBoolean("current", false),
+        watched = o.optBoolean("watched", false),
+        missing = o.optBoolean("missing", false),
     )
 
     private companion object {
