@@ -41,5 +41,6 @@ val MENU = listOf(
         TvNavTab.PICK, TvNavTab.CATALOG, TvNavTab.TOPS, TvNavTab.COLLECTIONS,
         TvNavTab.HISTORY, TvNavTab.BOOKMARKS, TvNavTab.WATCHING,
     ),
-    "Сервис" to listOf(TvNavTab.DEVICES, TvNavTab.SETTINGS, TvNavTab.TV),
+    "Прямой эфир" to listOf(TvNavTab.TV),
+    "Сервис" to listOf(TvNavTab.DEVICES, TvNavTab.SETTINGS),
 )

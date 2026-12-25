@@ -428,6 +428,24 @@ export default function App() {
           </div>
         </div>
 
+        {/* Прямой эфир */}
+        <div className="border-t border-white/8 pt-3">
+          {!compact && (
+            <p className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+              Прямой эфир
+            </p>
+          )}
+          <div className="space-y-0.5">
+            <DrawerItem
+              label="Спорт-ТВ и каналы"
+              icon={<Radio className="h-4 w-4" />}
+              active={page === "tv"}
+              compact={compact}
+              onClick={() => navigate("tv")}
+            />
+          </div>
+        </div>
+
         {/* Group 3: Офлайн и сервис */}
         <div className="border-t border-white/8 pt-3">
           {!compact && (
@@ -471,13 +489,6 @@ export default function App() {
               active={page === "doctor"}
               compact={compact}
               onClick={() => navigate("doctor")}
-            />
-            <DrawerItem
-              label="Спорт-ТВ и каналы"
-              icon={<Radio className="h-4 w-4" />}
-              active={page === "tv"}
-              compact={compact}
-              onClick={() => navigate("tv")}
             />
           </div>
         </div>
