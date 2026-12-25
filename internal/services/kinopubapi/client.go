@@ -56,12 +56,19 @@ type Client struct {
 	mu        sync.Mutex
 	tokens    Tokens
 	persist   func(Tokens)
-	refreshMu sync.Mutex   // serializes token refreshes (see type doc)
-	debug     func(string) // optional raw-response logger for diagnostics
+	reload    func() Tokens // the stored set, which another process may have rotated
+	refreshMu sync.Mutex    // serializes token refreshes (see type doc)
+	debug     func(string)  // optional raw-response logger for diagnostics
 }
 
 // Option customizes a Client.
 type Option func(*Client)
+
+// WithReload lets the client read the stored tokens again. Two processes may
+// share one store, and only the newest refresh token is alive.
+func WithReload(load func() Tokens) Option {
+	return func(c *Client) { c.reload = load }
+}
 
 // WithCredentials overrides the default client_id/client_secret.
 func WithCredentials(id, secret string) Option {
@@ -197,14 +204,55 @@ func (c *Client) PollDeviceToken(ctx context.Context, deviceCode string) (Tokens
 // refresh).
 const refreshTimeout = 30 * time.Second
 
+// adopted takes over a token set stored by someone else since sent was read.
+func (c *Client) adopted(sent string) bool {
+	if c.reload == nil {
+		return false
+	}
+	tk := c.reload()
+	if tk.RefreshToken == "" || tk.RefreshToken == sent {
+		return false
+	}
+	c.mu.Lock()
+	c.tokens = tk
+	c.mu.Unlock()
+	return true
+}
+
+// rotationWait is how long a rejection waits for the other process to save.
+var rotationWait = 700 * time.Millisecond
+
 // refresh exchanges the refresh token for a new token set.
-func (c *Client) refresh(ctx context.Context) error {
+func (c *Client) refresh(ctx context.Context) (err error) {
 	c.mu.Lock()
 	rt := c.tokens.RefreshToken
 	c.mu.Unlock()
 	if rt == "" {
 		return ErrNotAuthenticated
 	}
+	if c.adopted(rt) {
+		c.mu.Lock()
+		stale := needsRefresh(c.tokens)
+		rt = c.tokens.RefreshToken
+		c.mu.Unlock()
+		if !stale {
+			return nil
+		}
+	}
+	// "Rejected" signs the user out, so make sure nobody has just replaced the
+	// token that was refused.
+	defer func() {
+		if c.reload == nil || !errors.Is(err, ErrRefreshRejected) {
+			return
+		}
+		for try := 0; try < 3; try++ {
+			if c.adopted(rt) {
+				err = nil
+				return
+			}
+			time.Sleep(rotationWait)
+		}
+	}()
 	// The exchange runs detached from the caller's context, on its own budget.
 	// kino.watch rotates the refresh token on every exchange: a POST canceled
 	// after send but before the response is read (a navigation abort reaching
@@ -231,7 +279,11 @@ func (c *Client) refresh(ctx context.Context) error {
 		return err
 	}
 	if out.Error != "" {
-		return fmt.Errorf("%w (%s: %s)", ErrRefreshRejected, out.Error, out.ErrorDescription)
+		// A busy or broken server says nothing about the token.
+		if status == http.StatusTooManyRequests || status >= 500 {
+			return fmt.Errorf("kino.watch refresh: HTTP %d: %s", status, out.Error)
+		}
+		return fmt.Errorf("%w (HTTP %d, %s: %s)", ErrRefreshRejected, status, out.Error, out.ErrorDescription)
 	}
 	if out.AccessToken == "" {
 		if status >= 400 && status < 500 {

@@ -135,7 +135,7 @@ func (s *Server) kpClient() (*kinopubapi.Client, error) {
 			return
 		}
 		persistAPITokens(tk)
-	}))
+	}), kinopubapi.WithReload(storedAPITokens))
 	s.kpClientCached = client
 	return client, nil
 }
@@ -155,6 +155,7 @@ func (s *Server) invalidateKPClient() {
 // instead of silently failing every request.
 func (s *Server) kpFail(w http.ResponseWriter, err error) {
 	if errors.Is(err, kinopubapi.ErrRefreshRejected) || errors.Is(err, kinopubapi.ErrNotAuthenticated) {
+		noteSignOut(err)
 		_ = clearAPITokens()
 		s.invalidateKPClient()
 		s.hub.broadcast(Event{Type: "kpauth", Data: s.kpStatus()})
@@ -173,6 +174,9 @@ func (s *Server) kpFail(w http.ResponseWriter, err error) {
 func (s *Server) kpStatus() KPStatus {
 	creds, _ := credstore.Load()
 	st := KPStatus{LoggedIn: creds.HasAPIToken()}
+	if !st.LoggedIn {
+		st.Error = lastSignOut()
+	}
 
 	// Copy the mutable session fields while holding kpMu: the background poller
 	// writes done/err under the same lock, so reading them after unlocking would
@@ -291,6 +295,7 @@ func (s *Server) handleKPLogout(w http.ResponseWriter, r *http.Request) {
 	}
 	s.kpLogin = nil
 	s.kpMu.Unlock()
+	forgetSignOut()
 	if err := clearAPITokens(); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -386,6 +391,7 @@ func (s *Server) finishKP(sess *kpLoginSession, err error) {
 	}
 	s.kpMu.Unlock()
 	if err == nil {
+		forgetSignOut()
 		// Fresh tokens are on disk now — drop any cached (unauthenticated) client
 		// so discovery rebuilds with them.
 		s.invalidateKPClient()

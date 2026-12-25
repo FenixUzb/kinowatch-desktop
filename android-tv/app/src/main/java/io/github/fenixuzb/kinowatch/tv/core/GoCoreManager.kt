@@ -92,6 +92,21 @@ class GoCoreManager(
             return true
         }
 
+        // Two engines would share one sign-in and spoil each other's tokens: a slow
+        // one gets time to answer, and is gone before another is started.
+        if (current != null && isProcessAlive(current)) {
+            repeat(4) {
+                delay(1_000)
+                if (probeHealth(baseUrl)) {
+                    _state.value = CoreState.Ready(baseUrl)
+                    return true
+                }
+            }
+            process = null
+            current.destroy()
+            repeat(30) { if (isProcessAlive(current)) delay(100) }
+        }
+
         // Check if an instance from a warm launch is already serving healthily.
         if (probeHealth("http://127.0.0.1:$DEFAULT_PORT")) {
             baseUrl = "http://127.0.0.1:$DEFAULT_PORT"
